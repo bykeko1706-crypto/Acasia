@@ -1,0 +1,35 @@
+/* Acasia - recursos de Windows: manifiesto, icono, splash e informacion de version. */
+#include <winver.h>
+#include "Version.h"
+
+1 24 "pixelstudio.manifest"
+101 ICON "acasia.ico"
+102 BITMAP "acasia_splash.bmp"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION     ACASIA_VERSION_MAYOR,ACASIA_VERSION_MENOR,ACASIA_VERSION_PARCHE,0
+PRODUCTVERSION  ACASIA_VERSION_MAYOR,ACASIA_VERSION_MENOR,ACASIA_VERSION_PARCHE,0
+FILEFLAGSMASK   0x3fL
+FILEFLAGS       0x0L
+FILEOS          VOS_NT_WINDOWS32
+FILETYPE        VFT_APP
+FILESUBTYPE     VFT2_UNKNOWN
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Acasia 3D"
+            VALUE "FileDescription",  "Acasia - Gestion Operativa y Contable 3D"
+            VALUE "FileVersion",      ACASIA_VERSION_FULL
+            VALUE "InternalName",     "Acasia"
+            VALUE "OriginalFilename", "Acasia.exe"
+            VALUE "ProductName",      "Acasia"
+            VALUE "ProductVersion",   "v" ACASIA_VERSION_STR
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 1200
+    END
+END

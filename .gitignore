@@ -1,0 +1,21 @@
+# Datos privados del taller y exportaciones generadas
+data/
+exports/
+*.db
+*.db-wal
+*.db-shm
+test_migracion_v1.db*
+
+# Artefactos de compilacion y paquetes portables
+build/
+dist/
+*.o
+*.obj
+*.exe
+*.zip
+*.lnk
+kit_arbol_acasia/*.exe
+kit_arbol_acasia/*.o
+
+# Volcados temporales locales
+codigo_limpio.txt

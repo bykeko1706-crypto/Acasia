@@ -1,0 +1,49 @@
+// =============================================================================
+//  Pixel Studio - InventarioService.h  (Solo Bobinas de Filamento)
+// =============================================================================
+#pragma once
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "CajaService.h"
+#include "ConfiguracionService.h"
+#include "DatabaseManager.h"
+#include "Entidades.h"
+
+class InventarioService {
+public:
+    explicit InventarioService(DatabaseManager& db) : db_(db), cfg_(db), caja_(db) {}
+
+    Id crearFilamento(Filamento& filamento, bool registrarCompraEnCaja = false);
+    void actualizarFilamento(const Filamento& filamento);
+    std::optional<Filamento> obtenerFilamento(Id id);
+    std::vector<Filamento> listarFilamentos(const std::string& filtro = "", bool soloActivos = true,
+                                            bool soloCriticos = false);
+    std::vector<Filamento> listarCriticos() { return listarFilamentos("", true, true); }
+    int contarCriticos();
+
+    void ajustarPesoFilamento(Id id, double nuevoPesoG);
+    double consumirFilamento(Id id, double gramos);
+    void cambiarActivoFilamento(Id id, bool activo);
+    void eliminarFilamento(Id id);
+
+    // ---- Mermas y fallos de impresion ----------------------------------------
+    Id registrarMerma(MermaFilamento& merma);
+    std::optional<MermaFilamento> obtenerMerma(Id id);
+    std::vector<MermaFilamento> listarMermas(const std::string& desde = "", const std::string& hasta = "",
+                                             const std::string& filtro = "", Id filamentoId = 0);
+    ResumenMermas resumenMermas(const std::string& desde = "", const std::string& hasta = "");
+    void eliminarMerma(Id id, bool restaurarInventario = true);
+    static std::vector<std::string> motivosMerma();
+
+private:
+    void validarFilamento(Filamento& f);
+    static Filamento leerFilamento(Statement& st);
+    static MermaFilamento leerMerma(Statement& st);
+
+    DatabaseManager& db_;
+    ConfiguracionService cfg_;
+    CajaService caja_;
+};

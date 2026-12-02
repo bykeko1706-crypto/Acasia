@@ -1,0 +1,4 @@
+/* Recurso de mapa de bits para la pantalla animada del arbol de Acasia.
+ * Si tu proyecto ya usa el ID 102, cambia este numero aqui y pasalo en
+ * AcasiaSplash::Config::recursoBitmapId. */
+102 BITMAP "acasia_splash.bmp"
