@@ -8,7 +8,7 @@
 
 namespace {
 
-const char* const kColumnas = "id, nombre, documento, telefono, correo, notas, activo, fecha_registro";
+const char* const kColumnas = "id, nombre, documento, telefono, correo, notas, logo_ruta, activo, fecha_registro";
 
 }  // namespace
 
@@ -20,8 +20,9 @@ Cliente ClienteService::leer(Statement& st) {
     c.telefono = st.columnText(3);
     c.correo = st.columnText(4);
     c.notas = st.columnText(5);
-    c.activo = st.columnInt(6) != 0;
-    c.fechaRegistro = st.columnText(7);
+    c.logoRuta = st.columnText(6);
+    c.activo = st.columnInt(7) != 0;
+    c.fechaRegistro = st.columnText(8);
     return c;
 }
 
@@ -48,9 +49,10 @@ void ClienteService::validar(Cliente& c, Id idActual) {
 Id ClienteService::crear(Cliente& c) {
     validar(c, 0);
     Statement st = db_.prepare(
-        "INSERT INTO Clientes (nombre, documento, telefono, correo, notas, activo) VALUES (?1, ?2, ?3, ?4, ?5, ?6);");
+        "INSERT INTO Clientes (nombre, documento, telefono, correo, notas, logo_ruta, activo) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);");
     st.bindText(1, c.nombre).bindText(2, c.documento).bindText(3, c.telefono).bindText(4, c.correo);
-    st.bindText(5, c.notas).bindInt(6, c.activo ? 1 : 0);
+    st.bindText(5, c.notas).bindText(6, Util::recortar(c.logoRuta)).bindInt(7, c.activo ? 1 : 0);
     st.execute();
     c.id = db_.lastInsertId();
     return c.id;
@@ -60,10 +62,10 @@ void ClienteService::actualizar(const Cliente& datos) {
     Cliente c = datos;
     validar(c, c.id);
     Statement st = db_.prepare(
-        "UPDATE Clientes SET nombre = ?1, documento = ?2, telefono = ?3, correo = ?4, notas = ?5, activo = ?6 "
-        "WHERE id = ?7;");
+        "UPDATE Clientes SET nombre = ?1, documento = ?2, telefono = ?3, correo = ?4, notas = ?5, "
+        "logo_ruta = ?6, activo = ?7 WHERE id = ?8;");
     st.bindText(1, c.nombre).bindText(2, c.documento).bindText(3, c.telefono).bindText(4, c.correo);
-    st.bindText(5, c.notas).bindInt(6, c.activo ? 1 : 0).bindInt64(7, c.id);
+    st.bindText(5, c.notas).bindText(6, Util::recortar(c.logoRuta)).bindInt(7, c.activo ? 1 : 0).bindInt64(8, c.id);
     st.execute();
     if (db_.changes() == 0) throw NegocioException("El cliente no existe.");
 }

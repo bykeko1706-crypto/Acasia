@@ -871,6 +871,7 @@ void PanelTab::exportarInformeHtml() {
         const double tasaRef = cfg.tasaCambio > 0.0 ? cfg.tasaCambio : 1.0;
         const std::string sim = cfg.monedaLocal.empty() ? std::string("Bs") : cfg.monedaLocal;
         const std::string nombreTaller = cfg.nombreTaller.empty() ? std::string("Acasia") : cfg.nombreTaller;
+        const std::string logoTallerUri = Ui::archivoImagenADataUri(cfg.logoTallerRuta);
 
         std::string html = R"HTML(<!DOCTYPE html>
 <html lang="es">
@@ -883,7 +884,9 @@ void PanelTab::exportarInformeHtml() {
   .acciones { text-align: center; margin-bottom: 18px; }
   .btn { background: #c45c4c; color: #fff; border: none; padding: 10px 22px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 14px; }
   .hoja { max-width: 960px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 34px 38px; box-shadow: 0 10px 30px rgba(0,0,0,0.08); }
-  .cabecera { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #e7e5e4; padding-bottom: 16px; margin-bottom: 22px; }
+  .cabecera { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #e7e5e4; padding-bottom: 16px; margin-bottom: 22px; gap: 16px; }
+  .cabecera-izq { display: flex; align-items: center; gap: 14px; }
+  .logo-taller { max-width: 140px; max-height: 70px; width: auto; height: auto; object-fit: contain; border-radius: 6px; }
   h1 { margin: 0 0 4px 0; font-size: 24px; color: #181a24; }
   .sub { margin: 2px 0; color: #57534e; font-size: 13px; }
   .badge { display: inline-block; padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #fef3c7; color: #92400e; }
@@ -918,12 +921,14 @@ void PanelTab::exportarInformeHtml() {
 </div>
 <div class="hoja">
   <div class="cabecera">
-    <div>
-      <h1>)HTML" + Util::escaparHtml(nombreTaller) + R"HTML( — Informe Ejecutivo</h1>
-      <p class="sub">Reporte Operativo, Financiero, Multimoneda y de Producción 3D</p>)HTML";
+    <div class="cabecera-izq">)HTML" + (logoTallerUri.empty() ? std::string() : ("<img class=\"logo-taller\" src=\"" + logoTallerUri + "\" alt=\"Logo del taller\">")) + R"HTML(
+      <div>
+        <h1>)HTML" + Util::escaparHtml(nombreTaller) + R"HTML( — Informe Ejecutivo</h1>
+        <p class="sub">Reporte Operativo, Financiero, Multimoneda y de Producción 3D</p>)HTML";
 
         if (!cfg.rifTaller.empty()) html += "<p class=\"sub\">RIF / NIT: " + Util::escaparHtml(cfg.rifTaller) + "</p>";
         html += R"HTML(
+      </div>
     </div>
     <div style="text-align:right;">
       <span class="badge">PERIODO: )HTML" + Util::escaparHtml(etiquetaPeriodo) + R"HTML(</span>

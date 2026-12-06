@@ -47,6 +47,7 @@ public:
 
     std::optional<Orden> obtener(Id id);
     std::vector<DetalleOrden> obtenerDetalles(Id ordenId);
+    std::vector<ConsumoBobina> obtenerConsumos(Id ordenId);
     std::vector<Orden> listar(const std::string& estado = "", Id clienteId = 0, const std::string& filtro = "");
 
     // Solo se pueden eliminar ordenes en estado Cotizado.
@@ -57,8 +58,9 @@ private:
     void normalizarLinea(DetalleOrden& linea);
     void insertarDetalles(Id ordenId, std::vector<DetalleOrden>& detalles);
     std::vector<std::string> calcularFaltantes(const std::vector<DetalleOrden>& detalles);
-    void descontarInventario(const std::vector<DetalleOrden>& detalles, std::vector<std::string>& avisos);
-    void devolverInventario(const std::vector<DetalleOrden>& detalles);
+    void descontarInventario(Id ordenId, const std::vector<DetalleOrden>& detalles,
+                             std::vector<std::string>& avisos);
+    void devolverInventario(Id ordenId);
     void registrarIngresoOrden(const Orden& o);
     static Orden leerOrden(Statement& st);
     static DetalleOrden leerDetalle(Statement& st);

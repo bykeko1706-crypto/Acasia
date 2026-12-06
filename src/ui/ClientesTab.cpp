@@ -25,7 +25,9 @@ enum : int {
     ID_GUARDAR = 3010,
     ID_ACTIVO = 3011,
     ID_ELIMINAR = 3012,
-    ID_HISTORIAL = 3013
+    ID_HISTORIAL = 3013,
+    ID_CARGAR_LOGO = 3014,
+    ID_QUITAR_LOGO = 3015
 };
 
 }  // namespace
@@ -58,6 +60,11 @@ void ClientesTab::alCrear() {
     lblNotas_ = Ui::etiqueta(hwnd_, "Notas / Preferencias:");
     edNotas_ = Ui::campoTexto(hwnd_, ID_NOTAS, true);
 
+    lblLogo_ = Ui::etiqueta(hwnd_, "Logo de empresa (PDF):");
+    lblLogoArchivo_ = Ui::etiqueta(hwnd_, "Sin logo asignado (opcional)");
+    btnCargarLogo_ = Ui::boton(hwnd_, ID_CARGAR_LOGO, L"Logo (PNG/JPG)");
+    btnQuitarLogo_ = Ui::botonPeligro(hwnd_, ID_QUITAR_LOGO, L"Quitar");
+
     btnNuevo_ = Ui::boton(hwnd_, ID_NUEVO, L"Nuevo cliente");
     btnGuardar_ = Ui::botonPrimario(hwnd_, ID_GUARDAR, L"Guardar");
     btnActivo_ = Ui::boton(hwnd_, ID_ACTIVO, L"Desactivar");
@@ -86,7 +93,7 @@ void ClientesTab::alRedimensionar(int ancho, int alto) {
 
     const int xDer = cardDirectorio_.right + gap;
     const int anchoDer = std::max(Ui::px(380), ancho - xDer - m);
-    const int altoFicha = Ui::px(318);
+    const int altoFicha = Ui::px(364);
     cardFicha_ = {xDer, m, xDer + anchoDer, m + altoFicha};
     cardHistorial_ = {xDer, cardFicha_.bottom + gap, xDer + anchoDer, alto - m};
 
@@ -119,7 +126,16 @@ void ClientesTab::alRedimensionar(int ancho, int alto) {
     }
     const int yNotas = cardFicha_.top + Ui::px(46) + 4 * paso;
     Ui::mover(lblNotas_, xF, yNotas + Ui::px(4), anchoEtiqueta, Ui::px(20));
-    Ui::mover(edNotas_, xCampo, yNotas, anchoCampo, Ui::px(64));
+    Ui::mover(edNotas_, xCampo, yNotas, anchoCampo, Ui::px(48));
+
+    const int yLogo = yNotas + Ui::px(56);
+    Ui::mover(lblLogo_, xF, yLogo + Ui::px(4), anchoEtiqueta, Ui::px(20));
+    rectPreviewLogo_ = {xCampo, yLogo, xCampo + Ui::px(110), yLogo + Ui::px(50)};
+    const int xInfoLogo = rectPreviewLogo_.right + Ui::px(10);
+    const int wInfoLogo = std::max(Ui::px(120), xCampo + anchoCampo - xInfoLogo);
+    Ui::mover(lblLogoArchivo_, xInfoLogo, yLogo + Ui::px(1), wInfoLogo, Ui::px(18));
+    Ui::mover(btnCargarLogo_, xInfoLogo, yLogo + Ui::px(22), Ui::px(122), Ui::px(28));
+    Ui::mover(btnQuitarLogo_, xInfoLogo + Ui::px(128), yLogo + Ui::px(22), Ui::px(76), Ui::px(28));
 
     const int yBotones = cardFicha_.bottom - pad - Ui::px(32);
     const int anchoBoton = std::max(Ui::px(76), (wF - 3 * Ui::px(8)) / 4);
@@ -151,6 +167,7 @@ void ClientesTab::alPintar(HDC dc, const RECT& area) {
                                          : L"Registrar Nuevo Cliente";
     Ui::dibujarTarjeta(dc, cardFicha_, tituloFicha.c_str(), Ui::Color::Superficie, Ui::Color::BordeTarjeta,
                        Ui::Color::Primario);
+    Ui::dibujarImagenAjustada(dc, rectPreviewLogo_, rutaLogoPreview(), Ui::Color::FondoCampo);
     Ui::dibujarTarjeta(dc, cardHistorial_, L"Historial de Proyectos (doble clic para abrir orden)");
 }
 
@@ -184,6 +201,12 @@ void ClientesTab::alComando(int id, int codigo, HWND origen) {
             break;
         case ID_ELIMINAR:
             if (codigo == BN_CLICKED) eliminar();
+            break;
+        case ID_CARGAR_LOGO:
+            if (codigo == BN_CLICKED) cargarLogo();
+            break;
+        case ID_QUITAR_LOGO:
+            if (codigo == BN_CLICKED) quitarLogo();
             break;
     }
 }
@@ -251,9 +274,17 @@ void ClientesTab::recargarLista() {
 void ClientesTab::seleccionarFila(int indice) {
     if (indice < 0 || static_cast<size_t>(indice) >= clientes_.size()) return;
     actual_ = clientes_[static_cast<size_t>(indice)];
+    logoPendienteOrigen_.clear();
+    quitarLogoPendiente_ = false;
     cargarEnFormulario();
     Ui::ejecutarSeguro(hwnd_, [this] { cargarResumen(); });
     InvalidateRect(hwnd_, &cardFicha_, FALSE);
+}
+
+std::string ClientesTab::rutaLogoPreview() const {
+    if (quitarLogoPendiente_) return "";
+    if (!logoPendienteOrigen_.empty()) return Texto::aUtf8(logoPendienteOrigen_);
+    return actual_.logoRuta;
 }
 
 void ClientesTab::cargarEnFormulario() {
@@ -262,6 +293,18 @@ void ClientesTab::cargarEnFormulario() {
     Ui::ponerTexto(edTelefono_, actual_.telefono);
     Ui::ponerTexto(edCorreo_, actual_.correo);
     Ui::ponerMultilinea(edNotas_, actual_.notas);
+
+    const std::string preview = rutaLogoPreview();
+    if (preview.empty()) {
+        Ui::ponerTexto(lblLogoArchivo_, "Sin logo asignado (opcional)");
+        EnableWindow(btnQuitarLogo_, FALSE);
+    } else if (!logoPendienteOrigen_.empty()) {
+        Ui::ponerTexto(lblLogoArchivo_, "Listo para guardar logo nuevo");
+        EnableWindow(btnQuitarLogo_, TRUE);
+    } else {
+        Ui::ponerTexto(lblLogoArchivo_, preview);
+        EnableWindow(btnQuitarLogo_, TRUE);
+    }
 
     const bool existe = actual_.id != 0;
     EnableWindow(btnActivo_, existe ? TRUE : FALSE);
@@ -292,6 +335,8 @@ void ClientesTab::cargarResumen() {
 
 void ClientesTab::nuevo() {
     actual_ = Cliente();
+    logoPendienteOrigen_.clear();
+    quitarLogoPendiente_ = false;
     Ui::listaDeseleccionar(lista_);
     cargarEnFormulario();
     Ui::ejecutarSeguro(hwnd_, [this] { cargarResumen(); });
@@ -308,9 +353,19 @@ void ClientesTab::guardar() {
     c.notas = Ui::multilineaDe(edNotas_);
 
     Ui::ejecutarSeguro(hwnd_, [this, &c] {
+        if (quitarLogoPendiente_) {
+            Ui::eliminarArchivoLogo(c.logoRuta);
+            c.logoRuta.clear();
+        } else if (!logoPendienteOrigen_.empty()) {
+            const std::string pref = c.id > 0 ? ("cliente_" + std::to_string(c.id)) : "cliente";
+            c.logoRuta = Ui::copiarLogoAlProyecto(logoPendienteOrigen_, pref, c.logoRuta);
+        }
+
         if (c.id == 0) srv_.clientes.crear(c);
         else srv_.clientes.actualizar(c);
 
+        logoPendienteOrigen_.clear();
+        quitarLogoPendiente_ = false;
         const std::optional<Cliente> guardado = srv_.clientes.obtener(c.id);
         if (guardado) actual_ = *guardado;
         recargarLista();
@@ -318,6 +373,22 @@ void ClientesTab::guardar() {
         cargarResumen();
         InvalidateRect(hwnd_, &cardFicha_, FALSE);
     });
+}
+
+void ClientesTab::cargarLogo() {
+    std::wstring origen;
+    if (!Ui::seleccionarArchivoLogo(hwnd_, origen)) return;
+    logoPendienteOrigen_ = origen;
+    quitarLogoPendiente_ = false;
+    cargarEnFormulario();
+    InvalidateRect(hwnd_, &cardFicha_, FALSE);
+}
+
+void ClientesTab::quitarLogo() {
+    logoPendienteOrigen_.clear();
+    quitarLogoPendiente_ = true;
+    cargarEnFormulario();
+    InvalidateRect(hwnd_, &cardFicha_, FALSE);
 }
 
 void ClientesTab::alternarActivo() {
@@ -343,8 +414,12 @@ void ClientesTab::eliminar() {
         return;
     }
     Ui::ejecutarSeguro(hwnd_, [this] {
+        const std::string logoBorrar = actual_.logoRuta;
         srv_.clientes.eliminar(actual_.id);
+        Ui::eliminarArchivoLogo(logoBorrar);
         actual_ = Cliente();
+        logoPendienteOrigen_.clear();
+        quitarLogoPendiente_ = false;
         recargarLista();
         cargarEnFormulario();
         cargarResumen();

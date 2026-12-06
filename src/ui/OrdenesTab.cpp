@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -555,10 +556,30 @@ void OrdenesTab::llenarItems(Id filamentoInactivoPermitido) {
     const int tipo = Ui::comboSeleccion(cbTipo_);
     Ui::comboLimpiar(cbItem_);
     if (tipo == 0) {
+        auto claveF = [](const Filamento& x) {
+            return Util::claveMaterialNormalizada(x.material) + "\n" +
+                   Util::claveMaterialNormalizada(x.marca) + "\n" +
+                   Util::claveMaterialNormalizada(x.color);
+        };
+        std::map<std::string, double> sumaGrupo;
+        std::map<std::string, int> conteoGrupo;
+        for (const Filamento& f : filamentos_) {
+            if (!f.activo) continue;
+            const std::string k = claveF(f);
+            sumaGrupo[k] += f.pesoActualG;
+            conteoGrupo[k] += 1;
+        }
         for (const Filamento& f : filamentos_) {
             if (!f.activo && f.id != filamentoInactivoPermitido) continue;
             std::string etiqueta = f.nombreCompleto() + "  —  " + Ui::gramos(f.pesoActualG);
-            if (!f.activo) etiqueta += " [inactiva]";
+            if (f.activo) {
+                const std::string k = claveF(f);
+                if (conteoGrupo[k] > 1) {
+                    etiqueta += "  (Total: " + Ui::gramos(sumaGrupo[k]) + ")";
+                }
+            } else {
+                etiqueta += " [inactiva]";
+            }
             Ui::comboAgregar(cbItem_, etiqueta, static_cast<LPARAM>(f.id));
         }
     }
@@ -1406,6 +1427,8 @@ void OrdenesTab::exportarReciboHtml() {
     Ui::ejecutarSeguro(hwnd_, [this] {
         const Configuracion cfg = srv_.config.cargar();
         const std::optional<Cliente> cli = srv_.clientes.obtener(actual_.clienteId);
+        const std::string logoTallerUri = Ui::archivoImagenADataUri(cfg.logoTallerRuta);
+        const std::string logoClienteUri = cli ? Ui::archivoImagenADataUri(cli->logoRuta) : std::string();
         const bool entregada = (actual_.estado == EstadoOrden::Entregado);
         const bool mostrarPeso = (SendMessageW(chkPesoFactura_, BM_GETCHECK, 0, 0) == BST_CHECKED);
         const double totalUsd = actual_.precioEfectivoUsd();
@@ -1428,7 +1451,9 @@ void OrdenesTab::exportarReciboHtml() {
 <style>
   body { font-family: 'Segoe UI', system-ui, sans-serif; background: #f1f5f9; color: #0f172a; margin: 0; padding: 32px; }
   .hoja { max-width: 820px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 36px 42px; box-shadow: 0 4px 20px rgba(15,23,42,0.08); }
-  .cabecera { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #e2e8f0; padding-bottom: 20px; margin-bottom: 24px; }
+  .cabecera { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #e2e8f0; padding-bottom: 20px; margin-bottom: 24px; gap: 16px; }
+  .empresa-wrap { display: flex; align-items: center; gap: 16px; }
+  .logo-taller { max-width: 150px; max-height: 76px; width: auto; height: auto; object-fit: contain; border-radius: 6px; }
   .empresa h1 { margin: 0 0 6px 0; font-size: 26px; color: #1e293b; }
   .empresa p { margin: 2px 0; color: #64748b; font-size: 13px; }
   .insignia { display: inline-block; padding: 6px 14px; border-radius: 999px; font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
@@ -1436,6 +1461,8 @@ void OrdenesTab::exportarReciboHtml() {
   .entregado { background: #dcfce7; color: #15803d; }
   .bloques { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 24px; }
   .bloque { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 18px; }
+  .bloque-cliente-hdr { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .logo-cliente { max-width: 96px; max-height: 52px; width: auto; height: auto; object-fit: contain; border-radius: 4px; flex-shrink: 0; }
   .bloque h3 { margin: 0 0 8px 0; font-size: 12px; text-transform: uppercase; color: #64748b; letter-spacing: 0.5px; }
   .bloque p { margin: 4px 0; font-size: 14px; }
   table { width: 100%; border-collapse: collapse; margin-bottom: 24px; }
@@ -1456,15 +1483,17 @@ void OrdenesTab::exportarReciboHtml() {
 </div>
 <div class="hoja">
   <div class="cabecera">
-    <div class="empresa">
-      <h1>)HTML" + Util::escaparHtml(cfg.nombreTaller) + R"HTML(</h1>
-      <p>Servicio Profesional de Impresión 3D y Manufactura Aditiva</p>)HTML";
+    <div class="empresa-wrap">)HTML" + (logoTallerUri.empty() ? std::string() : ("<img class=\"logo-taller\" src=\"" + logoTallerUri + "\" alt=\"Logo del taller\">")) + R"HTML(
+      <div class="empresa">
+        <h1>)HTML" + Util::escaparHtml(cfg.nombreTaller) + R"HTML(</h1>
+        <p>Servicio Profesional de Impresión 3D y Manufactura Aditiva</p>)HTML";
 
         if (!cfg.rifTaller.empty()) html += "<p>RIF / NIT: " + Util::escaparHtml(cfg.rifTaller) + "</p>";
         if (!cfg.telefonoTaller.empty()) html += "<p>Contacto: " + Util::escaparHtml(cfg.telefonoTaller) + "</p>";
         if (!cfg.direccionTaller.empty()) html += "<p>" + Util::escaparHtml(cfg.direccionTaller) + "</p>";
 
         html += R"HTML(
+      </div>
     </div>
     <div style="text-align:right;">
       <span class="insignia )HTML" + std::string(entregada ? "entregado" : "cotizado") + R"HTML(">)HTML" +
@@ -1475,12 +1504,16 @@ void OrdenesTab::exportarReciboHtml() {
   <div class="bloques">
     <div class="bloque">
       <h3>Cliente</h3>
-      <p><strong>)HTML" + Util::escaparHtml(cli ? cli->nombre : actual_.clienteNombre) + R"HTML(</strong></p>)HTML";
+      <div class="bloque-cliente-hdr">
+        <div>
+          <p><strong>)HTML" + Util::escaparHtml(cli ? cli->nombre : actual_.clienteNombre) + R"HTML(</strong></p>)HTML";
         if (cli && !cli->documento.empty()) html += "<p>Cédula / RIF: " + Util::escaparHtml(cli->documento) + "</p>";
         if (cli && !cli->telefono.empty()) html += "<p>Teléfono: " + Util::escaparHtml(cli->telefono) + "</p>";
         if (cli && !cli->correo.empty()) html += "<p>Correo: " + Util::escaparHtml(cli->correo) + "</p>";
 
         html += R"HTML(
+        </div>)HTML" + (logoClienteUri.empty() ? std::string() : ("<img class=\"logo-cliente\" src=\"" + logoClienteUri + "\" alt=\"Logo del cliente\">")) + R"HTML(
+      </div>
     </div>
     <div class="bloque">
       <h3>Detalles del Proyecto 3D</h3>

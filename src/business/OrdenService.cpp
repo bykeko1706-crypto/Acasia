@@ -346,7 +346,7 @@ std::vector<std::string> OrdenService::crearOrden(Orden& o, std::vector<DetalleO
     insertarDetalles(o.id, detalles);
 
     if (entregarYa) {
-        descontarInventario(detalles, avisos);
+        descontarInventario(o.id, detalles, avisos);
         registrarIngresoOrden(o);
         o.inventarioDescontado = true;
     } else {
@@ -366,7 +366,7 @@ void OrdenService::actualizarOrden(Orden& o, std::vector<DetalleOrden>& detalles
 
     Transaction tx(db_);
     if (actual->inventarioDescontado) {
-        devolverInventario(obtenerDetalles(o.id));
+        devolverInventario(o.id);
         std::vector<std::string> faltantes = calcularFaltantes(detalles);
         if (!faltantes.empty()) {
             std::string msg = "No hay filamento suficiente para actualizar la orden entregada:";
@@ -374,7 +374,7 @@ void OrdenService::actualizarOrden(Orden& o, std::vector<DetalleOrden>& detalles
             throw NegocioException(msg);
         }
         std::vector<std::string> avisos;
-        descontarInventario(detalles, avisos);
+        descontarInventario(o.id, detalles, avisos);
     }
     {
         Statement st = db_.prepare(
@@ -425,7 +425,7 @@ void OrdenService::eliminar(Id ordenId) {
     auto o = obtener(ordenId);
     if (!o) throw NegocioException("La orden no existe.");
     if (o->inventarioDescontado) {
-        devolverInventario(obtenerDetalles(ordenId));
+        devolverInventario(ordenId);
     }
     Statement st = db_.prepare("DELETE FROM Ordenes WHERE id = ?1;");
     st.bindInt64(1, ordenId);
@@ -433,13 +433,54 @@ void OrdenService::eliminar(Id ordenId) {
     tx.commit();
 }
 
-void OrdenService::devolverInventario(const std::vector<DetalleOrden>& detalles) {
+std::vector<ConsumoBobina> OrdenService::obtenerConsumos(Id ordenId) {
+    Statement st = db_.prepare(
+        "SELECT c.id, c.orden_id, c.filamento_id, c.gramos_usados, c.costo_total_usd, c.fecha, "
+        "TRIM(COALESCE(f.material,'') || CASE WHEN COALESCE(f.color,'') <> '' THEN ' ' || f.color ELSE '' END "
+        "|| CASE WHEN COALESCE(f.marca,'') <> '' THEN ' (' || f.marca || ')' ELSE '' END) "
+        "FROM ConsumoFilamentoOrden c "
+        "LEFT JOIN InventarioFilamentos f ON f.id = c.filamento_id "
+        "WHERE c.orden_id = ?1 ORDER BY c.id;");
+    st.bindInt64(1, ordenId);
+    std::vector<ConsumoBobina> lista;
+    while (st.step()) {
+        ConsumoBobina cb;
+        cb.id = st.columnInt64(0);
+        cb.ordenId = st.columnInt64(1);
+        cb.filamentoId = st.columnInt64(2);
+        cb.gramosUsados = st.columnDouble(3);
+        cb.costoTotalUsd = st.columnDouble(4);
+        cb.fecha = st.columnText(5);
+        cb.nombreBobina = st.columnText(6);
+        lista.push_back(cb);
+    }
+    return lista;
+}
+
+void OrdenService::devolverInventario(Id ordenId) {
     std::map<Id, double> gramos;
-    for (const DetalleOrden& d : detalles) {
-        if (d.tipoLinea == TipoLinea::Filamento && d.gramosTotales() > 0) {
-            gramos[d.filamentoId] += d.gramosTotales();
+    bool desdeHistorial = false;
+    {
+        Statement st = db_.prepare(
+            "SELECT filamento_id, SUM(gramos_usados) FROM ConsumoFilamentoOrden "
+            "WHERE orden_id = ?1 GROUP BY filamento_id;");
+        st.bindInt64(1, ordenId);
+        while (st.step()) {
+            desdeHistorial = true;
+            const Id fid = st.columnInt64(0);
+            const double g = st.columnDouble(1);
+            if (fid > 0 && g > 0.0) gramos[fid] += g;
         }
     }
+    if (!desdeHistorial) {
+        const std::vector<DetalleOrden> detalles = obtenerDetalles(ordenId);
+        for (const DetalleOrden& d : detalles) {
+            if (d.tipoLinea == TipoLinea::Filamento && d.gramosTotales() > 0.0) {
+                gramos[d.filamentoId] += d.gramosTotales();
+            }
+        }
+    }
+
     for (const auto& par : gramos) {
         Statement st = db_.prepare(
             "UPDATE InventarioFilamentos "
@@ -448,22 +489,69 @@ void OrdenService::devolverInventario(const std::vector<DetalleOrden>& detalles)
         st.bindDouble(1, par.second).bindInt64(2, par.first);
         st.execute();
     }
+
+    if (desdeHistorial) {
+        Statement stDel = db_.prepare("DELETE FROM ConsumoFilamentoOrden WHERE orden_id = ?1;");
+        stDel.bindInt64(1, ordenId);
+        stDel.execute();
+    }
 }
 
+namespace {
+
+struct DemandaMaterial {
+    Id filamentoRefId = 0;
+    std::string nombre;
+    std::string material;
+    std::string marca;
+    std::string color;
+    double gramos = 0.0;
+};
+
+std::string claveDemanda(const Filamento& f) {
+    return Util::claveMaterialNormalizada(f.material) + "\n" +
+           Util::claveMaterialNormalizada(f.marca) + "\n" +
+           Util::claveMaterialNormalizada(f.color);
+}
+
+}  // namespace
+
 std::vector<std::string> OrdenService::calcularFaltantes(const std::vector<DetalleOrden>& detalles) {
-    std::map<Id, double> gramos;
+    std::vector<std::string> faltantes;
+    std::map<std::string, DemandaMaterial> grupos;
+
     for (const DetalleOrden& d : detalles) {
-        if (d.tipoLinea == TipoLinea::Filamento) gramos[d.filamentoId] += d.gramosTotales();
+        if (d.tipoLinea != TipoLinea::Filamento) continue;
+        const double req = d.gramosTotales();
+        if (req <= 0.0) continue;
+
+        auto f = inv_.obtenerFilamento(d.filamentoId);
+        if (!f) {
+            faltantes.push_back("La bobina #" + std::to_string(d.filamentoId) + " ya no existe.");
+            continue;
+        }
+        const std::string clave = claveDemanda(*f);
+        auto it = grupos.find(clave);
+        if (it == grupos.end()) {
+            DemandaMaterial dm;
+            dm.filamentoRefId = f->id;
+            dm.nombre = f->nombreCompleto();
+            dm.material = f->material;
+            dm.marca = f->marca;
+            dm.color = f->color;
+            dm.gramos = req;
+            grupos.emplace(clave, dm);
+        } else {
+            it->second.gramos += req;
+        }
     }
 
-    std::vector<std::string> faltantes;
-    for (const auto& par : gramos) {
-        auto f = inv_.obtenerFilamento(par.first);
-        if (!f) {
-            faltantes.push_back("La bobina #" + std::to_string(par.first) + " ya no existe.");
-        } else if (f->pesoActualG + 1e-9 < par.second) {
-            faltantes.push_back("Filamento " + f->nombreCompleto() + ": disponible " + Util::formato(f->pesoActualG, 1) +
-                                " g, requerido " + Util::formato(par.second, 1) + " g.");
+    for (const auto& par : grupos) {
+        const DemandaMaterial& dm = par.second;
+        const double disponible = inv_.stockTotalCoincidente(dm.material, dm.marca, dm.color);
+        if (disponible + 1e-9 < dm.gramos) {
+            faltantes.push_back("Filamento " + dm.nombre + ": disponible combinado " + Util::formato(disponible, 1) +
+                                " g, requerido " + Util::formato(dm.gramos, 1) + " g.");
         }
     }
     return faltantes;
@@ -476,22 +564,64 @@ std::vector<std::string> OrdenService::verificarDisponibilidad(Id ordenId) {
     return calcularFaltantes(obtenerDetalles(ordenId));
 }
 
-void OrdenService::descontarInventario(const std::vector<DetalleOrden>& detalles, std::vector<std::string>& avisos) {
-    std::map<Id, double> gramos;
-    for (const DetalleOrden& d : detalles) {
-        if (d.tipoLinea == TipoLinea::Filamento) gramos[d.filamentoId] += d.gramosTotales();
+void OrdenService::descontarInventario(Id ordenId, const std::vector<DetalleOrden>& detalles,
+                                       std::vector<std::string>& avisos) {
+    const std::vector<std::string> faltantes = calcularFaltantes(detalles);
+    if (!faltantes.empty()) {
+        std::string msg = "No hay filamento suficiente en las bobinas coincidentes:";
+        for (const std::string& f : faltantes) msg += "\n- " + f;
+        throw NegocioException(msg);
     }
 
-    for (const auto& par : gramos) {
-        inv_.consumirFilamento(par.first, par.second);
-        auto f = inv_.obtenerFilamento(par.first);
-        if (!f) continue;
-        if (f->estaAgotado()) {
-            avisos.push_back("La bobina " + f->nombreCompleto() + " se agoto.");
-        } else if (f->estaCritico()) {
-            avisos.push_back("La bobina " + f->nombreCompleto() + " quedo en nivel critico: " +
-                             Util::formato(f->pesoActualG, 1) + " g (umbral " + Util::formato(f->umbralCriticoG, 0) +
-                             " g).");
+    std::map<std::string, DemandaMaterial> grupos;
+    for (const DetalleOrden& d : detalles) {
+        if (d.tipoLinea != TipoLinea::Filamento) continue;
+        const double req = d.gramosTotales();
+        if (req <= 0.0) continue;
+        auto f = inv_.obtenerFilamento(d.filamentoId);
+        if (!f) throw NegocioException("La bobina #" + std::to_string(d.filamentoId) + " ya no existe.");
+
+        const std::string clave = claveDemanda(*f);
+        auto it = grupos.find(clave);
+        if (it == grupos.end()) {
+            DemandaMaterial dm;
+            dm.filamentoRefId = f->id;
+            dm.nombre = f->nombreCompleto();
+            dm.material = f->material;
+            dm.marca = f->marca;
+            dm.color = f->color;
+            dm.gramos = req;
+            grupos.emplace(clave, dm);
+        } else {
+            it->second.gramos += req;
+        }
+    }
+
+    std::map<Id, bool> revisadas;
+    for (const auto& par : grupos) {
+        const DemandaMaterial& dm = par.second;
+        const std::vector<ConsumoBobina> usados = inv_.consumirEnCascada(dm.filamentoRefId, dm.gramos);
+        for (const ConsumoBobina& c : usados) {
+            {
+                Statement st = db_.prepare(
+                    "INSERT INTO ConsumoFilamentoOrden (orden_id, filamento_id, gramos_usados, costo_total_usd) "
+                    "VALUES (?1, ?2, ?3, ?4);");
+                st.bindInt64(1, ordenId).bindInt64(2, c.filamentoId)
+                    .bindDouble(3, c.gramosUsados).bindDouble(4, c.costoTotalUsd);
+                st.execute();
+            }
+            if (revisadas.find(c.filamentoId) != revisadas.end()) continue;
+            revisadas[c.filamentoId] = true;
+
+            auto f = inv_.obtenerFilamento(c.filamentoId);
+            if (!f) continue;
+            if (f->estaAgotado()) {
+                avisos.push_back("La bobina " + f->nombreCompleto() + " se agoto.");
+            } else if (f->estaCritico()) {
+                avisos.push_back("La bobina " + f->nombreCompleto() + " quedo en nivel critico: " +
+                                 Util::formato(f->pesoActualG, 1) + " g (umbral " +
+                                 Util::formato(f->umbralCriticoG, 0) + " g).");
+            }
         }
     }
 }
@@ -515,7 +645,7 @@ std::vector<std::string> OrdenService::entregarOrden(Id ordenId) {
         throw NegocioException(msg);
     }
 
-    descontarInventario(detalles, avisos);
+    descontarInventario(ordenId, detalles, avisos);
     registrarIngresoOrden(*o);
 
     {
@@ -540,7 +670,7 @@ void OrdenService::revertirACotizado(Id ordenId) {
     }
 
     if (o->inventarioDescontado) {
-        devolverInventario(obtenerDetalles(ordenId));
+        devolverInventario(ordenId);
     }
     {
         Statement stCaja = db_.prepare("DELETE FROM MovimientosCaja WHERE orden_id = ?1 AND tipo = 'Ingreso';");

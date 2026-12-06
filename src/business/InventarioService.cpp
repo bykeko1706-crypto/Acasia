@@ -118,6 +118,49 @@ std::vector<Filamento> InventarioService::listarFilamentos(const std::string& fi
     return lista;
 }
 
+std::vector<Filamento> InventarioService::listarCoincidentes(const std::string& material, const std::string& marca,
+                                                               const std::string& color, bool soloActivos,
+                                                               bool ordenarPorMenorRestante) {
+    std::string sql = std::string("SELECT ") + kColumnasFilamento +
+                      " FROM InventarioFilamentos "
+                      "WHERE (?1 = 0 OR activo = 1) "
+                      "AND LOWER(TRIM(material)) = LOWER(TRIM(?2)) "
+                      "AND LOWER(TRIM(marca)) = LOWER(TRIM(?3)) "
+                      "AND LOWER(TRIM(color)) = LOWER(TRIM(?4)) ";
+    if (ordenarPorMenorRestante) {
+        sql += "ORDER BY CASE WHEN peso_actual_g > 0 THEN 0 ELSE 1 END, "
+               "peso_actual_g ASC, fecha_compra ASC, id ASC;";
+    } else {
+        sql += "ORDER BY id ASC;";
+    }
+    Statement st = db_.prepare(sql);
+    st.bindInt(1, soloActivos ? 1 : 0)
+        .bindText(2, material)
+        .bindText(3, marca)
+        .bindText(4, color);
+    std::vector<Filamento> lista;
+    while (st.step()) lista.push_back(leerFilamento(st));
+    return lista;
+}
+
+double InventarioService::stockTotalCoincidente(const std::string& material, const std::string& marca,
+                                                const std::string& color) {
+    Statement st = db_.prepare(
+        "SELECT COALESCE(SUM(peso_actual_g), 0) FROM InventarioFilamentos "
+        "WHERE activo = 1 AND peso_actual_g > 0 "
+        "AND LOWER(TRIM(material)) = LOWER(TRIM(?1)) "
+        "AND LOWER(TRIM(marca)) = LOWER(TRIM(?2)) "
+        "AND LOWER(TRIM(color)) = LOWER(TRIM(?3));");
+    st.bindText(1, material).bindText(2, marca).bindText(3, color);
+    return st.step() ? Util::redondear(st.columnDouble(0), 4) : 0.0;
+}
+
+double InventarioService::stockTotalCoincidente(Id filamentoId) {
+    auto f = obtenerFilamento(filamentoId);
+    if (!f) return 0.0;
+    return stockTotalCoincidente(f->material, f->marca, f->color);
+}
+
 int InventarioService::contarCriticos() {
     Statement st = db_.prepare(
         "SELECT COUNT(*) FROM InventarioFilamentos WHERE activo = 1 AND peso_actual_g < umbral_critico_g;");
@@ -159,6 +202,68 @@ double InventarioService::consumirFilamento(Id id, double gramos) {
     return despues ? despues->pesoActualG : 0.0;
 }
 
+std::vector<ConsumoBobina> InventarioService::consumirEnCascada(Id filamentoReferenciaId, double gramos,
+                                                                 const std::string& descripcion) {
+    if (gramos <= 0.0) throw NegocioException("Los gramos a descontar deben ser mayores que cero.");
+    Transaction tx(db_);
+
+    auto ref = obtenerFilamento(filamentoReferenciaId);
+    if (!ref) throw NegocioException("La bobina seleccionada ya no existe.");
+
+    const std::vector<Filamento> candidatas =
+        listarCoincidentes(ref->material, ref->marca, ref->color, true, true);
+
+    double totalDisponible = 0.0;
+    int bobinasConStock = 0;
+    for (const Filamento& b : candidatas) {
+        if (b.pesoActualG > 1e-9) {
+            totalDisponible += b.pesoActualG;
+            ++bobinasConStock;
+        }
+    }
+    if (totalDisponible + 1e-9 < gramos) {
+        const std::string extra = descripcion.empty() ? std::string() : (" (" + descripcion + ")");
+        throw NegocioException("Stock insuficiente de " + ref->nombreCompleto() + extra + ": disponible combinado " +
+                               Util::formato(totalDisponible, 1) + " g en " + std::to_string(bobinasConStock) +
+                               " bobina(s) activa(s) y se necesitan " + Util::formato(gramos, 1) + " g.");
+    }
+
+    std::vector<ConsumoBobina> consumos;
+    double pendiente = gramos;
+    for (const Filamento& b : candidatas) {
+        if (pendiente <= 1e-9) break;
+        if (b.pesoActualG <= 1e-9) continue;
+
+        double tomar = (pendiente >= b.pesoActualG - 1e-9) ? b.pesoActualG : Util::redondear(pendiente, 4);
+        if (tomar > b.pesoActualG) tomar = b.pesoActualG;
+        if (tomar <= 0.0) continue;
+
+        Statement st = db_.prepare(
+            "UPDATE InventarioFilamentos "
+            "SET peso_actual_g = CASE WHEN peso_actual_g - ?1 <= 1e-6 THEN 0 ELSE ROUND(peso_actual_g - ?1, 4) END "
+            "WHERE id = ?2;");
+        st.bindDouble(1, tomar).bindInt64(2, b.id);
+        st.execute();
+
+        ConsumoBobina c;
+        c.filamentoId = b.id;
+        c.gramosUsados = Util::redondear(tomar, 4);
+        c.costoTotalUsd = Util::redondear(tomar * b.costoPorGramo, 4);
+        c.nombreBobina = b.nombreCompleto();
+        consumos.push_back(c);
+
+        pendiente = Util::redondear(pendiente - tomar, 4);
+        if (pendiente < 0.0) pendiente = 0.0;
+    }
+
+    if (pendiente > 1e-6) {
+        throw NegocioException("No se pudo completar el descuento en cascada para " + ref->nombreCompleto() + ".");
+    }
+
+    tx.commit();
+    return consumos;
+}
+
 void InventarioService::cambiarActivoFilamento(Id id, bool activo) {
     Statement st = db_.prepare("UPDATE InventarioFilamentos SET activo = ?1 WHERE id = ?2;");
     st.bindInt(1, activo ? 1 : 0).bindInt64(2, id);
@@ -168,11 +273,13 @@ void InventarioService::cambiarActivoFilamento(Id id, bool activo) {
 
 void InventarioService::eliminarFilamento(Id id) {
     {
-        Statement st = db_.prepare("SELECT COUNT(*) FROM DetalleOrden WHERE filamento_id = ?1;");
+        Statement st = db_.prepare(
+            "SELECT (SELECT COUNT(*) FROM DetalleOrden WHERE filamento_id = ?1) + "
+            "       (SELECT COUNT(*) FROM ConsumoFilamentoOrden WHERE filamento_id = ?1);");
         st.bindInt64(1, id);
         st.step();
         if (st.columnInt(0) > 0) {
-            throw NegocioException("Esta bobina aparece en ordenes de trabajo y no se puede eliminar. "
+            throw NegocioException("Esta bobina aparece en ordenes de trabajo o consumos registrados y no se puede eliminar. "
                                    "Desactivala para ocultarla del inventario.");
         }
     }

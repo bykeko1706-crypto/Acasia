@@ -11,6 +11,7 @@ Configuracion ConfiguracionService::cargar() {
     c.rifTaller = db_.getConfig("rif_taller", "");
     c.telefonoTaller = db_.getConfig("telefono_taller", "");
     c.direccionTaller = db_.getConfig("direccion_taller", "");
+    c.logoTallerRuta = db_.getConfig("logo_taller_ruta", "");
     c.monedaBase = db_.getConfig("moneda_base", c.monedaBase);
     c.monedaLocal = db_.getConfig("moneda_local", c.monedaLocal);
     c.tasaCambio = tasaCambio();
@@ -32,6 +33,7 @@ void ConfiguracionService::guardar(const Configuracion& c) {
     db_.setConfig("rif_taller", Util::recortar(c.rifTaller));
     db_.setConfig("telefono_taller", Util::recortar(c.telefonoTaller));
     db_.setConfig("direccion_taller", Util::recortar(c.direccionTaller));
+    db_.setConfig("logo_taller_ruta", Util::recortar(c.logoTallerRuta));
     db_.setConfig("moneda_base", Util::recortar(c.monedaBase));
     db_.setConfig("moneda_local", Util::recortar(c.monedaLocal));
     db_.setConfig("tasa_cambio", Util::numeroATexto(c.tasaCambio));

@@ -1,6 +1,7 @@
 # Datos privados del taller y exportaciones generadas
 data/
 exports/
+assets/logos/
 *.db
 *.db-wal
 *.db-shm

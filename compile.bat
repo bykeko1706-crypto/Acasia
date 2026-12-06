@@ -11,7 +11,7 @@ REM         compile.bat negocio  -> compila y ejecuta la prueba de logica de neg
 REM         compile.bat clean    -> borra la carpeta build
 REM ============================================================================
 
-set "APP_VER=1.1"
+set "APP_VER=1.2"
 if exist VERSION for /f "usebackq tokens=1" %%v in ("VERSION") do set "APP_VER=%%v"
 
 if /i "%~1"=="clean" (
@@ -20,9 +20,10 @@ if /i "%~1"=="clean" (
     exit /b 0
 )
 
-if not exist build   mkdir build
-if not exist data    mkdir data
-if not exist exports mkdir exports
+if not exist build        mkdir build
+if not exist data         mkdir data
+if not exist exports      mkdir exports
+if not exist assets\logos mkdir assets\logos
 
 set "SQLITE_DIR=src\third_party\sqlite3"
 set "INC=-Isrc -Isrc\data -Isrc\models -Isrc\business -Isrc\ui -Isrc\reports -I%SQLITE_DIR%"
@@ -98,6 +99,7 @@ if /i "%~1"=="portable" (
     if exist dist rmdir /s /q dist
     mkdir "dist\Acasia_v!APP_VER!_Portable\data"
     mkdir "dist\Acasia_v!APP_VER!_Portable\exports"
+    mkdir "dist\Acasia_v!APP_VER!_Portable\assets\logos"
     copy /y "build\Acasia.exe" "dist\Acasia_v!APP_VER!_Portable\Acasia.exe" >nul
     if exist "Crear_Acceso_Directo.bat" copy /y "Crear_Acceso_Directo.bat" "dist\Acasia_v!APP_VER!_Portable\Crear_Acceso_Directo.bat" >nul
     if exist "CHANGELOG.md" copy /y "CHANGELOG.md" "dist\Acasia_v!APP_VER!_Portable\CHANGELOG.md" >nul

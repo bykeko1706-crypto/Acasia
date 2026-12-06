@@ -26,6 +26,13 @@ public:
 
     void ajustarPesoFilamento(Id id, double nuevoPesoG);
     double consumirFilamento(Id id, double gramos);
+    std::vector<Filamento> listarCoincidentes(const std::string& material, const std::string& marca,
+                                              const std::string& color, bool soloActivos = true,
+                                              bool ordenarPorMenorRestante = true);
+    double stockTotalCoincidente(const std::string& material, const std::string& marca, const std::string& color);
+    double stockTotalCoincidente(Id filamentoId);
+    std::vector<ConsumoBobina> consumirEnCascada(Id filamentoReferenciaId, double gramos,
+                                                 const std::string& descripcion = "");
     void cambiarActivoFilamento(Id id, bool activo);
     void eliminarFilamento(Id id);
 

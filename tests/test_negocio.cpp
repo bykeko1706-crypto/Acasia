@@ -405,6 +405,83 @@ int main() {
         verificar(rSinMermas.numMermas == 0 && casi(rSinMermas.perdidaMermaUsd, 0.0) &&
                       casi(rSinMermas.gananciaRealTallerUsd, antesMermas.gananciaRealTallerUsd),
                   "Merma: eliminar mermas restaura la ganancia real en caja");
+
+        // ---- Inventario multi-bobina y descuento en cascada (FIFO / menor restante) ----
+        Filamento b1;
+        b1.material = "PLA"; b1.marca = "Kingroon"; b1.color = "Negro";
+        b1.pesoInicialG = 1000.0; b1.pesoActualG = 400.0; b1.costoPorGramo = 0.02;
+        b1.fechaCompra = "2025-01-10";
+        inv.crearFilamento(b1);
+
+        Filamento b2;
+        b2.material = "  pla "; b2.marca = "KINGROON"; b2.color = "negro";
+        b2.pesoInicialG = 1000.0; b2.pesoActualG = 1000.0; b2.costoPorGramo = 0.02;
+        b2.fechaCompra = "2025-01-05";
+        inv.crearFilamento(b2);
+
+        Filamento b3;
+        b3.material = "PLA"; b3.marca = "Kingroon"; b3.color = "Negro";
+        b3.pesoInicialG = 1000.0; b3.pesoActualG = 1000.0; b3.costoPorGramo = 0.02;
+        b3.fechaCompra = "2025-02-01";
+        inv.crearFilamento(b3);
+
+        verificar(casi(inv.stockTotalCoincidente("PLA", "Kingroon", "Negro"), 2400.0),
+                  "Multi-bobina: agrupa stock total (400 + 1000 + 1000 = 2400 g) sin importar mayusculas/espacios");
+
+        Orden oMulti;
+        oMulti.clienteId = cli.id;
+        oMulti.descripcion = "Pedido grande multi-bobina";
+        std::vector<DetalleOrden> detMulti;
+        detMulti.push_back(ordenes.crearLineaFilamento(b2.id, "Carcasa grande", 1100.0));
+        ordenes.crearOrden(oMulti, detMulti);
+        verificar(ordenes.verificarDisponibilidad(oMulti.id).empty(),
+                  "Multi-bobina: valida pedido de 1100 g aunque ninguna bobina individual tenga 1100 g");
+
+        ordenes.entregarOrden(oMulti.id);
+        verificar(casi(inv.obtenerFilamento(b1.id)->pesoActualG, 0.0) &&
+                      casi(inv.obtenerFilamento(b2.id)->pesoActualG, 300.0) &&
+                      casi(inv.obtenerFilamento(b3.id)->pesoActualG, 1000.0),
+                  "Multi-bobina: descuenta en cascada primero menor restante (400 g -> 0) y luego mas antigua (1000 -> 300 g)");
+
+        const std::vector<ConsumoBobina> consumos = ordenes.obtenerConsumos(oMulti.id);
+        verificar(consumos.size() == 2 && casi(consumos[0].gramosUsados, 400.0) &&
+                      casi(consumos[1].gramosUsados, 700.0),
+                  "Multi-bobina: guarda historial exacto por bobina en ConsumoFilamentoOrden");
+
+        Orden oExceso;
+        oExceso.clienteId = cli.id;
+        oExceso.descripcion = "Pedido imposible";
+        oExceso.estado = EstadoOrden::Entregado;
+        std::vector<DetalleOrden> detExceso;
+        detExceso.push_back(ordenes.crearLineaFilamento(b3.id, "Pieza enorme", 1500.0));
+        verificar(lanzaNegocio([&] { ordenes.crearOrden(oExceso, detExceso); }),
+                  "Multi-bobina: bloquea entrega cuando el stock combinado (1300 g) no alcanza para 1500 g");
+        verificar(casi(inv.obtenerFilamento(b2.id)->pesoActualG, 300.0) &&
+                      casi(inv.obtenerFilamento(b3.id)->pesoActualG, 1000.0),
+                  "Multi-bobina: rechazo mantiene todas las bobinas intactas (atomicidad)");
+
+        ordenes.revertirACotizado(oMulti.id);
+        verificar(casi(inv.obtenerFilamento(b1.id)->pesoActualG, 400.0) &&
+                      casi(inv.obtenerFilamento(b2.id)->pesoActualG, 1000.0) &&
+                      casi(inv.obtenerFilamento(b3.id)->pesoActualG, 1000.0) &&
+                      ordenes.obtenerConsumos(oMulti.id).empty(),
+                  "Multi-bobina: revertir devuelve exactamente lo consumido a cada bobina usada");
+        ordenes.eliminar(oMulti.id);
+
+        // ---- Persistencia de logos en configuracion y cliente ----
+        Configuracion cfgLogo = cfg.cargar();
+        cfgLogo.logoTallerRuta = "assets/logos/taller_test.png";
+        cfg.guardar(cfgLogo);
+        verificar(cfg.cargar().logoTallerRuta == "assets/logos/taller_test.png",
+                  "Logos: Configuracion persiste logoTallerRuta");
+
+        Cliente cliLogo;
+        cliLogo.nombre = "Empresa Logo SA";
+        cliLogo.logoRuta = "assets/logos/cliente_test.jpg";
+        clientes.crear(cliLogo);
+        auto cliLeido = clientes.obtener(cliLogo.id);
+        verificar(cliLeido && cliLeido->logoRuta == "assets/logos/cliente_test.jpg",
+                  "Logos: Cliente persiste logoRuta");
     } catch (const std::exception& e) {
         std::cout << "[FALLO] Excepcion: " << e.what() << "\n";
         ++fallos;

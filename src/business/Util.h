@@ -87,6 +87,12 @@ inline std::string escaparHtml(const std::string& texto) {
     return res;
 }
 
+inline std::string claveMaterialNormalizada(const std::string& texto) {
+    std::string limpio = recortar(texto);
+    for (char& c : limpio) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return limpio;
+}
+
 // Convierte un texto de busqueda en patron LIKE seguro: %texto% (usar con ESCAPE '\').
 inline std::string patronLike(const std::string& filtro) {
     std::string out = "%";

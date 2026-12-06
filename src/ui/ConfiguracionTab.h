@@ -25,6 +25,8 @@ protected:
 
 private:
     void guardarConfiguracion();
+    void cargarLogoTaller();
+    void quitarLogoTaller();
     void crearRespaldo();
     void restaurarRespaldo();
     void abrirCarpetaExportaciones();
@@ -35,6 +37,8 @@ private:
 
     RECT cardTaller_ = {};
     RECT cardCalculo_ = {};
+    RECT cardLogo_ = {};
+    RECT rectPreviewLogo_ = {};
     RECT cardRespaldo_ = {};
 
     HWND lblNombre_ = nullptr;
@@ -59,6 +63,11 @@ private:
 
     HWND btnGuardar_ = nullptr;
     HWND btnRestaurar_ = nullptr;
+
+    HWND lblLogoInfo_ = nullptr;
+    HWND btnCargarLogo_ = nullptr;
+    HWND btnQuitarLogo_ = nullptr;
+    std::string logoTallerActual_;
 
     HWND lblInfoBd_ = nullptr;
     HWND edRutaBd_ = nullptr;

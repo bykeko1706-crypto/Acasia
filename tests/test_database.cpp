@@ -35,7 +35,7 @@ int main() {
         // ---------- Base nueva ----------
         db.open(":memory:");
         const char* tablas[] = {"Clientes", "InventarioFilamentos", "Ordenes", "DetalleOrden",
-                                "MovimientosCaja", "MermasFilamento", "Configuracion"};
+                                "MovimientosCaja", "MermasFilamento", "ConsumoFilamentoOrden", "Configuracion"};
         for (const char* t : tablas) verificar(existeTabla(db, t), std::string("Tabla ") + t);
         verificar(!existeTabla(db, "Insumos") && !existeTabla(db, "Facturas") && !existeTabla(db, "Pagos"),
                   "Ya no existen Insumos / Facturas / Pagos");
@@ -43,6 +43,8 @@ int main() {
         verificar(contar(db, "SELECT COUNT(*) FROM Clientes;") == 0, "Se puede consultar Clientes (era el error)");
         verificar(contar(db, "SELECT COUNT(*) FROM vw_resumen_clientes;") == 0, "Vista vw_resumen_clientes funciona");
         verificar(db.getConfig("nombre_taller") == "Acasia", "Configuracion: nombre_taller");
+        verificar(contar(db, "SELECT COUNT(*) FROM Configuracion WHERE clave='logo_taller_ruta';") == 1,
+                  "Configuracion: existe logo_taller_ruta");
         verificar(db.getConfigDouble("umbral_critico_g") == 150.0, "Configuracion: umbral_critico_g = 150");
 
         bool fk = false;
@@ -139,6 +141,11 @@ INSERT INTO MovimientosCaja (tipo, categoria, monto_usd, filamento_id) VALUES ('
                   "Migracion: el ingreso queda ligado a su orden");
         verificar(contar(db, "SELECT COUNT(*) FROM pragma_foreign_key_check;") == 0, "Migracion: sin claves foraneas rotas");
         verificar(existeTabla(db, "MermasFilamento"), "Migracion: tabla MermasFilamento creada");
+        verificar(existeTabla(db, "ConsumoFilamentoOrden"), "Migracion: tabla ConsumoFilamentoOrden creada");
+        db.execute("INSERT INTO Clientes (nombre, logo_ruta) VALUES ('Logo Co', 'assets/logos/logo.png');");
+        verificar(contar(db, "SELECT COUNT(*) FROM Clientes WHERE logo_ruta = 'assets/logos/logo.png';") == 1,
+                  "Migracion: columna logo_ruta en Clientes operativa");
+        db.execute("DELETE FROM Clientes WHERE nombre = 'Logo Co';");
         verificar(!existeTabla(db, "Facturas") && !existeTabla(db, "Insumos"), "Migracion: tablas viejas eliminadas");
         db.close();
         db.open(ruta);

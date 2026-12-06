@@ -27,6 +27,8 @@ enum : int {
     ID_CFG_UMBRAL,
     ID_CFG_GUARDAR,
     ID_CFG_RESTAURAR,
+    ID_CFG_CARGAR_LOGO,
+    ID_CFG_QUITAR_LOGO,
     ID_CFG_RUTA_BD,
     ID_CFG_RESPALDO,
     ID_CFG_RESTAURAR_BD,
@@ -74,6 +76,10 @@ void ConfiguracionTab::alCrear() {
     btnGuardar_ = Ui::botonPrimario(hwnd_, ID_CFG_GUARDAR, L"Guardar configuración del taller");
     btnRestaurar_ = Ui::boton(hwnd_, ID_CFG_RESTAURAR, L"Descartar cambios");
 
+    lblLogoInfo_ = Ui::etiqueta(hwnd_, "Sin logo configurado (los PDFs se generan sin imagen).");
+    btnCargarLogo_ = Ui::botonPrimario(hwnd_, ID_CFG_CARGAR_LOGO, L"Cargar / Cambiar logo (PNG/JPG)");
+    btnQuitarLogo_ = Ui::botonPeligro(hwnd_, ID_CFG_QUITAR_LOGO, L"Quitar logo");
+
     lblInfoBd_ = Ui::etiqueta(hwnd_, "Archivo activo de base de datos (SQLite):");
     edRutaBd_ = Ui::crearControl(L"EDIT", rutaBd_.c_str(),
                                  WS_CHILD | WS_VISIBLE | WS_BORDER | ES_AUTOHSCROLL | ES_READONLY,
@@ -92,9 +98,9 @@ void ConfiguracionTab::alCrear() {
 void ConfiguracionTab::alRedimensionar(int ancho, int alto) {
     (void)alto;
     const int m = Ui::px(18);
-    const int gap = Ui::px(16);
+    const int gap = Ui::px(14);
     const int yTop = m;
-    const int altoSuperior = Ui::px(290);
+    const int altoSuperior = Ui::px(262);
     const int anchoCol = (ancho - 2 * m - gap) / 2;
 
     cardTaller_ = {m, yTop, m + anchoCol, yTop + altoSuperior};
@@ -102,11 +108,11 @@ void ConfiguracionTab::alRedimensionar(int ancho, int alto) {
 
     const int pad = Ui::px(16);
     const int etqW = Ui::px(195);
-    const int paso = Ui::px(38);
+    const int paso = Ui::px(36);
 
     auto colocarPar = [&](const RECT& card, int fila, HWND lbl, HWND ctl, bool esCombo = false) {
         const int x = card.left + pad;
-        const int y = card.top + Ui::px(50) + fila * paso;
+        const int y = card.top + Ui::px(46) + fila * paso;
         const int wTotal = (card.right - card.left) - 2 * pad;
         Ui::mover(lbl, x, y + Ui::px(4), etqW, Ui::px(20));
         const int xc = x + etqW + Ui::px(8);
@@ -126,20 +132,32 @@ void ConfiguracionTab::alRedimensionar(int ancho, int alto) {
     colocarPar(cardCalculo_, 3, lblMargen_, edMargen_);
     colocarPar(cardCalculo_, 4, lblUmbral_, edUmbral_);
 
-    const int yBotonesCfg = cardTaller_.bottom - pad - Ui::px(34);
+    const int yBotonesCfg = cardTaller_.bottom - pad - Ui::px(32);
     Ui::mover(btnGuardar_, cardTaller_.left + pad, yBotonesCfg, Ui::px(230), Ui::px(32));
     Ui::mover(btnRestaurar_, cardTaller_.left + pad + Ui::px(240), yBotonesCfg, Ui::px(140), Ui::px(32));
 
-    const int yRespaldo = cardTaller_.bottom + gap;
-    cardRespaldo_ = {m, yRespaldo, ancho - m, yRespaldo + Ui::px(185)};
+    const int yLogo = cardTaller_.bottom + gap;
+    cardLogo_ = {m, yLogo, ancho - m, yLogo + Ui::px(130)};
+    const int xL = cardLogo_.left + pad;
+    const int wL = (cardLogo_.right - cardLogo_.left) - 2 * pad;
+    rectPreviewLogo_ = {xL, cardLogo_.top + Ui::px(44), xL + Ui::px(150), cardLogo_.bottom - pad};
+    const int xTxtLogo = rectPreviewLogo_.right + Ui::px(16);
+    const int wTxtLogo = std::max(Ui::px(160), xL + wL - xTxtLogo);
+    Ui::mover(lblLogoInfo_, xTxtLogo, rectPreviewLogo_.top + Ui::px(2), wTxtLogo, Ui::px(22));
+    const int yBtnLogo = rectPreviewLogo_.bottom - Ui::px(32);
+    Ui::mover(btnCargarLogo_, xTxtLogo, yBtnLogo, Ui::px(235), Ui::px(32));
+    Ui::mover(btnQuitarLogo_, xTxtLogo + Ui::px(245), yBtnLogo, Ui::px(125), Ui::px(32));
+
+    const int yRespaldo = cardLogo_.bottom + gap;
+    cardRespaldo_ = {m, yRespaldo, ancho - m, yRespaldo + Ui::px(172)};
 
     const int xR = cardRespaldo_.left + pad;
     const int wR = (cardRespaldo_.right - cardRespaldo_.left) - 2 * pad;
-    Ui::mover(lblInfoBd_, xR, cardRespaldo_.top + Ui::px(48), Ui::px(260), Ui::px(20));
-    Ui::mover(edRutaBd_, xR + Ui::px(265), cardRespaldo_.top + Ui::px(45), wR - Ui::px(265), Ui::px(26));
-    Ui::mover(lblNotaRespaldo_, xR, cardRespaldo_.top + Ui::px(82), wR, Ui::px(38));
+    Ui::mover(lblInfoBd_, xR, cardRespaldo_.top + Ui::px(46), Ui::px(260), Ui::px(20));
+    Ui::mover(edRutaBd_, xR + Ui::px(265), cardRespaldo_.top + Ui::px(43), wR - Ui::px(265), Ui::px(26));
+    Ui::mover(lblNotaRespaldo_, xR, cardRespaldo_.top + Ui::px(76), wR, Ui::px(36));
 
-    const int yBtnBd = cardRespaldo_.top + Ui::px(130);
+    const int yBtnBd = cardRespaldo_.top + Ui::px(122);
     Ui::mover(btnRespaldo_, xR, yBtnBd, Ui::px(210), Ui::px(34));
     Ui::mover(btnRestaurarBd_, xR + Ui::px(220), yBtnBd, Ui::px(195), Ui::px(34));
     Ui::mover(btnAbrirCarpeta_, xR + Ui::px(425), yBtnBd, Ui::px(195), Ui::px(34));
@@ -154,6 +172,9 @@ void ConfiguracionTab::alPintar(HDC dc, const RECT& area) {
                        Ui::Color::Superficie, Ui::Color::BordeTarjeta, Ui::Color::Primario);
     Ui::dibujarTarjeta(dc, cardCalculo_, L"Moneda, Costos de Impresión y Alertas por Defecto",
                        Ui::Color::Superficie, Ui::Color::BordeTarjeta, Ui::Color::Primario);
+    Ui::dibujarTarjeta(dc, cardLogo_, L"Logo del Taller (Cotizaciones, Facturas e Informes PDF)",
+                       Ui::Color::Superficie, Ui::Color::BordeTarjeta, Ui::Color::Primario);
+    Ui::dibujarImagenAjustada(dc, rectPreviewLogo_, logoTallerActual_, Ui::Color::FondoCampo);
     Ui::dibujarTarjeta(dc, cardRespaldo_, L"Respaldo, Exportaciones y Mantenimiento de Base de Datos",
                        Ui::Color::Superficie, Ui::Color::BordeTarjeta, Ui::Color::Exito);
 }
@@ -169,6 +190,16 @@ void ConfiguracionTab::actualizar() {
     Ui::ponerTexto(edTarifaHora_, Ui::numeroCorto(cfg.tarifaHoraMaquinaUsd, 4));
     Ui::ponerTexto(edMargen_, Ui::numeroCorto(cfg.margenDefectoPct, 2));
     Ui::ponerTexto(edUmbral_, Ui::numeroCorto(cfg.umbralCriticoG, 1));
+
+    logoTallerActual_ = cfg.logoTallerRuta;
+    if (logoTallerActual_.empty()) {
+        Ui::ponerTexto(lblLogoInfo_, "Sin logo configurado (los PDFs se generan sin imagen).");
+        EnableWindow(btnQuitarLogo_, FALSE);
+    } else {
+        Ui::ponerTexto(lblLogoInfo_, "Logo activo: " + logoTallerActual_);
+        EnableWindow(btnQuitarLogo_, TRUE);
+    }
+    InvalidateRect(hwnd_, &cardLogo_, FALSE);
 }
 
 void ConfiguracionTab::alComando(int id, int codigo, HWND origen) {
@@ -180,6 +211,12 @@ void ConfiguracionTab::alComando(int id, int codigo, HWND origen) {
             break;
         case ID_CFG_RESTAURAR:
             Ui::ejecutarSeguro(hwnd_, [this] { actualizar(); });
+            break;
+        case ID_CFG_CARGAR_LOGO:
+            cargarLogoTaller();
+            break;
+        case ID_CFG_QUITAR_LOGO:
+            quitarLogoTaller();
             break;
         case ID_CFG_RESPALDO:
             crearRespaldo();
@@ -204,6 +241,7 @@ void ConfiguracionTab::guardarConfiguracion() {
         cfg.rifTaller = Util::recortar(Ui::textoDe(edRif_));
         cfg.telefonoTaller = Util::recortar(Ui::textoDe(edTelefono_));
         cfg.direccionTaller = Util::recortar(Ui::textoDe(edDireccion_));
+        cfg.logoTallerRuta = logoTallerActual_;
         cfg.monedaLocal = Util::recortar(Ui::textoDe(cbMonedaLocal_));
         if (cfg.monedaLocal.empty()) cfg.monedaLocal = "Bs";
 
@@ -217,6 +255,32 @@ void ConfiguracionTab::guardarConfiguracion() {
         actualizar();
         if (alGuardarCallback_) alGuardarCallback_();
         Ui::info(hwnd_, "Configuración del taller guardada correctamente.");
+    });
+}
+
+void ConfiguracionTab::cargarLogoTaller() {
+    std::wstring origen;
+    if (!Ui::seleccionarArchivoLogo(hwnd_, origen)) return;
+    Ui::ejecutarSeguro(hwnd_, [this, &origen] {
+        Configuracion cfg = srv_.config.cargar();
+        const std::string nuevaRel = Ui::copiarLogoAlProyecto(origen, "taller", cfg.logoTallerRuta);
+        cfg.logoTallerRuta = nuevaRel;
+        srv_.config.guardar(cfg);
+        actualizar();
+        if (alGuardarCallback_) alGuardarCallback_();
+    });
+}
+
+void ConfiguracionTab::quitarLogoTaller() {
+    if (logoTallerActual_.empty()) return;
+    if (!Ui::confirmar(hwnd_, "¿Deseas quitar el logo actual del taller?")) return;
+    Ui::ejecutarSeguro(hwnd_, [this] {
+        Configuracion cfg = srv_.config.cargar();
+        Ui::eliminarArchivoLogo(cfg.logoTallerRuta);
+        cfg.logoTallerRuta.clear();
+        srv_.config.guardar(cfg);
+        actualizar();
+        if (alGuardarCallback_) alGuardarCallback_();
     });
 }
 
@@ -307,6 +371,8 @@ void ConfiguracionTab::reiniciarBaseDatos() {
     }
     Ui::ejecutarSeguro(hwnd_, [this] {
         Transaction tx(srv_.db);
+        srv_.db.execute("DELETE FROM ConsumoFilamentoOrden;");
+        srv_.db.execute("DELETE FROM MermasFilamento;");
         srv_.db.execute("DELETE FROM MovimientosCaja;");
         srv_.db.execute("DELETE FROM DetalleOrden;");
         srv_.db.execute("DELETE FROM Ordenes;");

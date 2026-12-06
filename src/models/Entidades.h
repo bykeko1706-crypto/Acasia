@@ -40,6 +40,7 @@ struct Cliente {
     std::string telefono;
     std::string correo;
     std::string notas;
+    std::string logoRuta;
     bool activo = true;
     std::string fechaRegistro;
 };
@@ -86,6 +87,16 @@ struct Filamento {
         if (!marca.empty()) n += " (" + marca + ")";
         return n;
     }
+};
+
+struct ConsumoBobina {
+    Id id = 0;
+    Id ordenId = 0;
+    Id filamentoId = 0;
+    double gramosUsados = 0.0;
+    double costoTotalUsd = 0.0;
+    std::string fecha;
+    std::string nombreBobina;
 };
 
 // ---- Mermas y fallos de impresion --------------------------------------------
@@ -252,6 +263,7 @@ struct Configuracion {
     std::string rifTaller;
     std::string telefonoTaller;
     std::string direccionTaller;
+    std::string logoTallerRuta;
     std::string monedaBase = "USD";
     std::string monedaLocal = "Bs";
     double tasaCambio = 1.0;

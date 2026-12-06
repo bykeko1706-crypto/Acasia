@@ -3,10 +3,14 @@
 // =============================================================================
 #include "UiUtil.h"
 
+#include <commdlg.h>
+#include <objbase.h>
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <cwchar>
 #include <exception>
 #include <sstream>
@@ -362,7 +366,7 @@ void aplicarTemaOscuroVentana(HWND hwnd) {
     }
 }
 
-std::wstring carpetaExportaciones() {
+std::wstring carpetaBaseProyecto() {
     wchar_t buffer[MAX_PATH] = L"";
     const DWORD k = GetModuleFileNameW(nullptr, buffer, MAX_PATH);
     std::wstring base(buffer, k);
@@ -372,9 +376,332 @@ std::wstring carpetaExportaciones() {
     if (barraPadre != std::wstring::npos && _wcsicmp(base.substr(barraPadre + 1).c_str(), L"build") == 0) {
         base = base.substr(0, barraPadre);
     }
-    std::wstring exports = base + L"\\exports";
+    return base;
+}
+
+std::wstring carpetaExportaciones() {
+    std::wstring exports = carpetaBaseProyecto() + L"\\exports";
     CreateDirectoryW(exports.c_str(), nullptr);
     return exports;
+}
+
+std::wstring carpetaLogos() {
+    const std::wstring base = carpetaBaseProyecto();
+    const std::wstring assets = base + L"\\assets";
+    CreateDirectoryW(assets.c_str(), nullptr);
+    const std::wstring logos = assets + L"\\logos";
+    CreateDirectoryW(logos.c_str(), nullptr);
+    return logos;
+}
+
+std::wstring resolverRutaRelativa(const std::string& rutaRelativa) {
+    const std::string rec = Util::recortar(rutaRelativa);
+    if (rec.empty()) return L"";
+    std::wstring wRel = w(rec);
+    std::replace(wRel.begin(), wRel.end(), L'/', L'\\');
+    if (wRel.find(L':') != std::wstring::npos || (wRel.size() >= 2 && wRel[0] == L'\\' && wRel[1] == L'\\')) {
+        return wRel;
+    }
+    return carpetaBaseProyecto() + L"\\" + wRel;
+}
+
+namespace {
+
+constexpr size_t kMaxLogoBytes = 5u * 1024u * 1024u;
+
+bool leerBytesArchivo(const std::wstring& ruta, std::vector<unsigned char>& out) {
+    out.clear();
+    if (ruta.empty()) return false;
+    HANDLE h = CreateFileW(ruta.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+
+    LARGE_INTEGER tam = {};
+    if (!GetFileSizeEx(h, &tam) || tam.QuadPart <= 0 ||
+        static_cast<unsigned long long>(tam.QuadPart) > kMaxLogoBytes) {
+        CloseHandle(h);
+        return false;
+    }
+
+    const size_t total = static_cast<size_t>(tam.QuadPart);
+    out.resize(total);
+    size_t leidos = 0;
+    while (leidos < total) {
+        DWORD chunk = 0;
+        const DWORD pedir = static_cast<DWORD>(std::min<size_t>(total - leidos, 65536u));
+        if (!ReadFile(h, out.data() + leidos, pedir, &chunk, nullptr) || chunk == 0) {
+            CloseHandle(h);
+            out.clear();
+            return false;
+        }
+        leidos += chunk;
+    }
+    CloseHandle(h);
+    return true;
+}
+
+std::string detectarExtensionLogo(const std::vector<unsigned char>& bytes) {
+    if (bytes.size() >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47 &&
+        bytes[4] == 0x0D && bytes[5] == 0x0A && bytes[6] == 0x1A && bytes[7] == 0x0A) {
+        return ".png";
+    }
+    if (bytes.size() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) {
+        return ".jpg";
+    }
+    return "";
+}
+
+std::string codificarBase64(const std::vector<unsigned char>& bytes) {
+    static const char kTabla[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve(((bytes.size() + 2) / 3) * 4);
+    for (size_t i = 0; i < bytes.size(); i += 3) {
+        const unsigned int b0 = bytes[i];
+        const bool hay1 = (i + 1) < bytes.size();
+        const bool hay2 = (i + 2) < bytes.size();
+        const unsigned int b1 = hay1 ? bytes[i + 1] : 0u;
+        const unsigned int b2 = hay2 ? bytes[i + 2] : 0u;
+        const unsigned int triple = (b0 << 16) | (b1 << 8) | b2;
+
+        out.push_back(kTabla[(triple >> 18) & 0x3F]);
+        out.push_back(kTabla[(triple >> 12) & 0x3F]);
+        out.push_back(hay1 ? kTabla[(triple >> 6) & 0x3F] : '=');
+        out.push_back(hay2 ? kTabla[triple & 0x3F] : '=');
+    }
+    return out;
+}
+
+std::string normalizarRutaLogoInterna(const std::string& r) {
+    std::string res = Util::recortar(r);
+    std::replace(res.begin(), res.end(), '\\', '/');
+    return res;
+}
+
+struct GdiPlusApi {
+    bool listo = false;
+    bool intentado = false;
+    HMODULE dll = nullptr;
+    ULONG_PTR token = 0;
+
+    struct StartupInputRaw {
+        UINT32 GdiplusVersion;
+        void* DebugEventCallback;
+        BOOL SuppressBackgroundThread;
+        BOOL SuppressExternalCodecs;
+    };
+
+    using FnStartup = int(WINAPI*)(ULONG_PTR*, const StartupInputRaw*, void*);
+    using FnLoadFromStream = int(WINAPI*)(IStream*, void**);
+    using FnGetWidth = int(WINAPI*)(void*, UINT*);
+    using FnGetHeight = int(WINAPI*)(void*, UINT*);
+    using FnCreateFromHdc = int(WINAPI*)(HDC, void**);
+    using FnSetInterp = int(WINAPI*)(void*, int);
+    using FnSetSmooth = int(WINAPI*)(void*, int);
+    using FnDrawImageRectI = int(WINAPI*)(void*, void*, INT, INT, INT, INT);
+    using FnDisposeImage = int(WINAPI*)(void*);
+    using FnDeleteGraphics = int(WINAPI*)(void*);
+
+    FnStartup pStartup = nullptr;
+    FnLoadFromStream pLoadFromStream = nullptr;
+    FnGetWidth pGetWidth = nullptr;
+    FnGetHeight pGetHeight = nullptr;
+    FnCreateFromHdc pCreateFromHdc = nullptr;
+    FnSetInterp pSetInterp = nullptr;
+    FnSetSmooth pSetSmooth = nullptr;
+    FnDrawImageRectI pDrawImageRectI = nullptr;
+    FnDisposeImage pDisposeImage = nullptr;
+    FnDeleteGraphics pDeleteGraphics = nullptr;
+};
+
+GdiPlusApi& apiGdiPlus() {
+    static GdiPlusApi api;
+    if (api.intentado) return api;
+    api.intentado = true;
+
+    api.dll = LoadLibraryW(L"gdiplus.dll");
+    if (!api.dll) return api;
+
+    api.pStartup = reinterpret_cast<GdiPlusApi::FnStartup>(
+        reinterpret_cast<void*>(GetProcAddress(api.dll, "GdiplusStartup")));
+    api.pLoadFromStream = reinterpret_cast<GdiPlusApi::FnLoadFromStream>(
+        reinterpret_cast<void*>(GetProcAddress(api.dll, "GdipLoadImageFromStream")));
+    api.pGetWidth = reinterpret_cast<GdiPlusApi::FnGetWidth>(
+        reinterpret_cast<void*>(GetProcAddress(api.dll, "GdipGetImageWidth")));
+    api.pGetHeight = reinterpret_cast<GdiPlusApi::FnGetHeight>(
+        reinterpret_cast<void*>(GetProcAddress(api.dll, "GdipGetImageHeight")));
+    api.pCreateFromHdc = reinterpret_cast<GdiPlusApi::FnCreateFromHdc>(
+        reinterpret_cast<void*>(GetProcAddress(api.dll, "GdipCreateFromHDC")));
+    api.pSetInterp = reinterpret_cast<GdiPlusApi::FnSetInterp>(
+        reinterpret_cast<void*>(GetProcAddress(api.dll, "GdipSetInterpolationMode")));
+    api.pSetSmooth = reinterpret_cast<GdiPlusApi::FnSetSmooth>(
+        reinterpret_cast<void*>(GetProcAddress(api.dll, "GdipSetSmoothingMode")));
+    api.pDrawImageRectI = reinterpret_cast<GdiPlusApi::FnDrawImageRectI>(
+        reinterpret_cast<void*>(GetProcAddress(api.dll, "GdipDrawImageRectI")));
+    api.pDisposeImage = reinterpret_cast<GdiPlusApi::FnDisposeImage>(
+        reinterpret_cast<void*>(GetProcAddress(api.dll, "GdipDisposeImage")));
+    api.pDeleteGraphics = reinterpret_cast<GdiPlusApi::FnDeleteGraphics>(
+        reinterpret_cast<void*>(GetProcAddress(api.dll, "GdipDeleteGraphics")));
+
+    if (!api.pStartup || !api.pLoadFromStream || !api.pGetWidth || !api.pGetHeight ||
+        !api.pCreateFromHdc || !api.pDrawImageRectI || !api.pDisposeImage || !api.pDeleteGraphics) {
+        return api;
+    }
+
+    GdiPlusApi::StartupInputRaw input = {1, nullptr, FALSE, FALSE};
+    if (api.pStartup(&api.token, &input, nullptr) == 0) {
+        api.listo = true;
+    }
+    return api;
+}
+
+}  // namespace
+
+bool seleccionarArchivoLogo(HWND padre, std::wstring& rutaOut) {
+    wchar_t buffer[MAX_PATH] = L"";
+    OPENFILENAMEW ofn = {};
+    ofn.lStructSize = sizeof(ofn);
+    ofn.hwndOwner = padre;
+    ofn.lpstrFilter =
+        L"Imágenes (PNG, JPG)\0*.png;*.jpg;*.jpeg\0PNG (*.png)\0*.png\0JPEG (*.jpg;*.jpeg)\0*.jpg;*.jpeg\0\0";
+    ofn.lpstrFile = buffer;
+    ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = L"Seleccionar imagen de logo (PNG / JPG)";
+    ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (GetOpenFileNameW(&ofn)) {
+        rutaOut = buffer;
+        return true;
+    }
+    return false;
+}
+
+std::string copiarLogoAlProyecto(const std::wstring& rutaOrigen, const std::string& prefijo,
+                                 const std::string& rutaAnterior) {
+    std::vector<unsigned char> bytes;
+    if (!leerBytesArchivo(rutaOrigen, bytes)) {
+        throw NegocioException("No se pudo leer la imagen seleccionada o supera el límite de 5 MB.");
+    }
+    const std::string ext = detectarExtensionLogo(bytes);
+    if (ext.empty()) {
+        throw NegocioException("El archivo seleccionado no es una imagen PNG o JPG válida.");
+    }
+
+    std::string prefLimpio;
+    for (char c : prefijo) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (std::isalnum(u) || c == '_' || c == '-') prefLimpio += static_cast<char>(std::tolower(u));
+    }
+    if (prefLimpio.empty()) prefLimpio = "logo";
+
+    const unsigned long long marcaTiempo = static_cast<unsigned long long>(GetTickCount64());
+    const std::string nombreArchivo = prefLimpio + "_" + std::to_string(marcaTiempo) + ext;
+    const std::wstring dirLogos = carpetaLogos();
+    const std::wstring destino = dirLogos + L"\\" + w(nombreArchivo);
+
+    if (!CopyFileW(rutaOrigen.c_str(), destino.c_str(), FALSE)) {
+        throw NegocioException("No se pudo copiar la imagen de logo dentro de assets\\logos.");
+    }
+
+    const std::string nuevaRel = "assets/logos/" + nombreArchivo;
+    if (!rutaAnterior.empty() && normalizarRutaLogoInterna(rutaAnterior) != nuevaRel) {
+        eliminarArchivoLogo(rutaAnterior);
+    }
+    return nuevaRel;
+}
+
+void eliminarArchivoLogo(const std::string& rutaRelativa) {
+    const std::string norm = normalizarRutaLogoInterna(rutaRelativa);
+    if (norm.rfind("assets/logos/", 0) != 0) return;
+    const std::wstring full = resolverRutaRelativa(norm);
+    if (!full.empty()) DeleteFileW(full.c_str());
+}
+
+std::string archivoImagenADataUri(const std::string& rutaRelativa) {
+    if (Util::vacio(rutaRelativa)) return "";
+    const std::wstring full = resolverRutaRelativa(rutaRelativa);
+    std::vector<unsigned char> bytes;
+    if (!leerBytesArchivo(full, bytes)) return "";
+    const std::string ext = detectarExtensionLogo(bytes);
+    if (ext == ".png") return "data:image/png;base64," + codificarBase64(bytes);
+    if (ext == ".jpg") return "data:image/jpeg;base64," + codificarBase64(bytes);
+    return "";
+}
+
+void dibujarImagenAjustada(HDC dc, const RECT& r, const std::string& rutaRelativa, COLORREF fondo) {
+    HBRUSH brFondo = CreateSolidBrush(fondo);
+    FillRect(dc, &r, brFondo);
+    DeleteObject(brFondo);
+
+    HPEN pen = CreatePen(PS_SOLID, 1, Color::BordeTarjeta);
+    HGDIOBJ penViejo = SelectObject(dc, pen);
+    HGDIOBJ brVieja = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    Rectangle(dc, r.left, r.top, r.right, r.bottom);
+    SelectObject(dc, brVieja);
+    SelectObject(dc, penViejo);
+    DeleteObject(pen);
+
+    const int wRect = r.right - r.left;
+    const int hRect = r.bottom - r.top;
+    if (wRect <= 8 || hRect <= 8) return;
+
+    bool dibujado = false;
+    if (!Util::vacio(rutaRelativa)) {
+        std::vector<unsigned char> bytes;
+        if (leerBytesArchivo(resolverRutaRelativa(rutaRelativa), bytes) && !detectarExtensionLogo(bytes).empty()) {
+            GdiPlusApi& api = apiGdiPlus();
+            if (api.listo) {
+                HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes.size());
+                if (hMem) {
+                    void* ptr = GlobalLock(hMem);
+                    if (ptr) {
+                        std::memcpy(ptr, bytes.data(), bytes.size());
+                        GlobalUnlock(hMem);
+                        IStream* stream = nullptr;
+                        if (SUCCEEDED(CreateStreamOnHGlobal(hMem, TRUE, &stream)) && stream) {
+                            void* img = nullptr;
+                            if (api.pLoadFromStream(stream, &img) == 0 && img) {
+                                UINT imgW = 0, imgH = 0;
+                                if (api.pGetWidth(img, &imgW) == 0 && api.pGetHeight(img, &imgH) == 0 &&
+                                    imgW > 0 && imgH > 0) {
+                                    void* gfx = nullptr;
+                                    if (api.pCreateFromHdc(dc, &gfx) == 0 && gfx) {
+                                        if (api.pSetInterp) api.pSetInterp(gfx, 7);
+                                        if (api.pSetSmooth) api.pSetSmooth(gfx, 4);
+                                        const int pad = px(4);
+                                        const int availW = std::max(1, wRect - pad * 2);
+                                        const int availH = std::max(1, hRect - pad * 2);
+                                        const double esc = std::min(static_cast<double>(availW) / imgW,
+                                                                    static_cast<double>(availH) / imgH);
+                                        const int dw = std::max(1, static_cast<int>(std::lround(imgW * esc)));
+                                        const int dh = std::max(1, static_cast<int>(std::lround(imgH * esc)));
+                                        const int dx = r.left + (wRect - dw) / 2;
+                                        const int dy = r.top + (hRect - dh) / 2;
+                                        dibujado = (api.pDrawImageRectI(gfx, img, dx, dy, dw, dh) == 0);
+                                        api.pDeleteGraphics(gfx);
+                                    }
+                                }
+                                api.pDisposeImage(img);
+                            }
+                            stream->Release();
+                        } else {
+                            GlobalFree(hMem);
+                        }
+                    } else {
+                        GlobalFree(hMem);
+                    }
+                }
+            }
+        }
+    }
+
+    if (!dibujado) {
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, Color::TextoSecundario);
+        HGDIOBJ fVieja = SelectObject(dc, fuente(Fuente::Normal));
+        RECT rcTxt = r;
+        const wchar_t* msg = Util::vacio(rutaRelativa) ? L"Sin logo" : L"Logo no encontrado";
+        DrawTextW(dc, msg, -1, &rcTxt, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
+        SelectObject(dc, fVieja);
+    }
 }
 
 int px(int valor) { return MulDiv(valor, g_dpi, 96); }

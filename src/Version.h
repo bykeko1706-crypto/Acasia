@@ -2,10 +2,10 @@
 #define ACASIA_VERSION_H
 
 #define ACASIA_VERSION_MAYOR   1
-#define ACASIA_VERSION_MENOR   1
+#define ACASIA_VERSION_MENOR   2
 #define ACASIA_VERSION_PARCHE  0
-#define ACASIA_VERSION_STR     "1.1"
-#define ACASIA_VERSION_STR_W   L"1.1"
-#define ACASIA_VERSION_FULL    "1.1.0.0"
+#define ACASIA_VERSION_STR     "1.2"
+#define ACASIA_VERSION_STR_W   L"1.2"
+#define ACASIA_VERSION_FULL    "1.2.0.0"
 
 #endif

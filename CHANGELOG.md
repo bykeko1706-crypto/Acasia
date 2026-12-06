@@ -4,6 +4,21 @@ Control oficial de versiones de **Acasia — Gestión Operativa y Contable 3D**.
 
 ---
 
+## v1.2 (2026-12-06)
+
+### Novedades principales
+- **Validación y Descuento de Inventario Multi-Bobina en Cascada**:
+  - **Agrupación inteligente por material**: las cotizaciones, validaciones de disponibilidad y entregas ahora agrupan el stock disponible sumando `peso_actual_g` de todas las bobinas activas coincidentes (`material`, `marca`, `color` sin distinción de mayúsculas/espacios).
+  - **Descuento fraccionado en cascada (FIFO / menor restante primero)**: al entregar una orden, el consumo se toma primero de las bobinas empezadas con menor peso restante (`> 0`) y, en caso de empate, por fecha de compra más antigua (`fecha_compra ASC, id ASC`), dejando en `0 g` cada bobina agotada antes de descontar el remanente de la siguiente.
+  - **Trazabilidad exacta y atomicidad**: nueva tabla `ConsumoFilamentoOrden` que registra exactamente cuántos gramos se descontaron de cada bobina por orden, garantizando atomicidad transaccional y reversión exacta a las mismas bobinas al revertir o editar órdenes entregadas.
+  - El selector de filamento en **Órdenes y Cotizaciones** ahora muestra el stock combinado (`Total: ... g`) cuando hay varias bobinas activas coincidentes.
+- **Logos Personalizables (Taller y Cliente) en Cotizaciones, Facturas e Informes PDF**:
+  - **Apartado visual en Configuración**: nueva tarjeta con previsualización en vivo (vía GDI+) y botones para cargar, cambiar o quitar el logo del taller (PNG/JPG, hasta 5 MB), guardado localmente en `assets/logos/` y persistido en `Configuracion` (`logo_taller_ruta`).
+  - **Logo opcional por cliente en CRM (`Clientes`)**: cada ficha de cliente ahora permite asociar, previsualizar y quitar el logotipo de la empresa cliente (`Clientes.logo_ruta`).
+  - **Integración automática en HTML/PDF**: las plantillas imprimibles de cotizaciones/facturas (`OrdenesTab`) y el **Informe Ejecutivo** (`PanelTab`) incrustan los logos en Base64 manteniendo proporciones limpias (`object-fit: contain`) y degradan sin errores ni espacios rotos cuando no hay logo cargado.
+
+---
+
 ## v1.1 (2026-12-01)
 
 ### Novedades principales

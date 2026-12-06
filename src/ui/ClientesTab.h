@@ -34,9 +34,13 @@ private:
     void guardar();
     void alternarActivo();
     void eliminar();
+    void cargarLogo();
+    void quitarLogo();
+    std::string rutaLogoPreview() const;
 
     RECT cardDirectorio_ = {};
     RECT cardFicha_ = {};
+    RECT rectPreviewLogo_ = {};
     RECT cardHistorial_ = {};
 
     HWND lblBuscar_ = nullptr;
@@ -54,6 +58,10 @@ private:
     HWND edCorreo_ = nullptr;
     HWND lblNotas_ = nullptr;
     HWND edNotas_ = nullptr;
+    HWND lblLogo_ = nullptr;
+    HWND lblLogoArchivo_ = nullptr;
+    HWND btnCargarLogo_ = nullptr;
+    HWND btnQuitarLogo_ = nullptr;
     HWND btnNuevo_ = nullptr;
     HWND btnGuardar_ = nullptr;
     HWND btnActivo_ = nullptr;
@@ -65,6 +73,8 @@ private:
 
     std::vector<Cliente> clientes_;
     Cliente actual_;
+    std::wstring logoPendienteOrigen_;
+    bool quitarLogoPendiente_ = false;
     bool cargando_ = false;
     std::string simbolo_ = "Bs";
     std::function<void(Id)> alAbrirOrden_;

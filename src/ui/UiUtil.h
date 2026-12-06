@@ -46,7 +46,19 @@ namespace Color {
 // ---- Pantalla ------------------------------------------------------------------
 void inicializar();                          // lee el DPI del sistema (llamar al inicio)
 void aplicarTemaOscuroVentana(HWND hwnd);    // activa barra de titulo oscura en Windows 10/11
+std::wstring carpetaBaseProyecto();
 std::wstring carpetaExportaciones();         // devuelve (y crea) la carpeta exports del proyecto
+std::wstring carpetaLogos();                 // devuelve (y crea) la carpeta assets\logos del proyecto
+std::wstring resolverRutaRelativa(const std::string& rutaRelativa);
+
+// ---- Logos e imagenes (PNG / JPG) ----------------------------------------------
+bool seleccionarArchivoLogo(HWND padre, std::wstring& rutaOut);
+std::string copiarLogoAlProyecto(const std::wstring& rutaOrigen, const std::string& prefijo,
+                                 const std::string& rutaAnterior = "");
+void eliminarArchivoLogo(const std::string& rutaRelativa);
+std::string archivoImagenADataUri(const std::string& rutaRelativa);
+void dibujarImagenAjustada(HDC dc, const RECT& r, const std::string& rutaRelativa,
+                           COLORREF fondo = Color::FondoCampo);
 int px(int valor);                           // escala un valor de 96 DPI al DPI actual
 HFONT fuente(Fuente tipo = Fuente::Normal);  // fuentes Segoe UI compartidas
 HBRUSH brochaFondoPagina();
