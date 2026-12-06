@@ -21,7 +21,7 @@ public:
     std::optional<Filamento> obtenerFilamento(Id id);
     std::vector<Filamento> listarFilamentos(const std::string& filtro = "", bool soloActivos = true,
                                             bool soloCriticos = false);
-    std::vector<Filamento> listarCriticos() { return listarFilamentos("", true, true); }
+    std::vector<Filamento> listarCriticos();
     int contarCriticos();
 
     void ajustarPesoFilamento(Id id, double nuevoPesoG);

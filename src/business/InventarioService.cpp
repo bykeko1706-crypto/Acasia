@@ -3,6 +3,10 @@
 // =============================================================================
 #include "InventarioService.h"
 
+#include <algorithm>
+#include <map>
+#include <set>
+
 #include "Util.h"
 
 namespace {
@@ -108,14 +112,63 @@ std::vector<Filamento> InventarioService::listarFilamentos(const std::string& fi
     Statement st = db_.prepare(
         std::string("SELECT ") + kColumnasFilamento + " FROM InventarioFilamentos "
         "WHERE (?1 = 0 OR activo = 1) "
-        "AND (?2 = 0 OR peso_actual_g < umbral_critico_g) "
-        "AND (?3 = '' OR material LIKE ?4 ESCAPE '\\' OR marca LIKE ?4 ESCAPE '\\' OR color LIKE ?4 ESCAPE '\\') "
+        "AND (?2 = '' OR material LIKE ?3 ESCAPE '\\' OR marca LIKE ?3 ESCAPE '\\' OR color LIKE ?3 ESCAPE '\\') "
         "ORDER BY material COLLATE NOCASE, marca COLLATE NOCASE, color COLLATE NOCASE, id;");
-    st.bindInt(1, soloActivos ? 1 : 0).bindInt(2, soloCriticos ? 1 : 0);
-    st.bindText(3, Util::recortar(filtro)).bindText(4, Util::patronLike(filtro));
+    st.bindInt(1, soloActivos ? 1 : 0);
+    st.bindText(2, Util::recortar(filtro)).bindText(3, Util::patronLike(filtro));
     std::vector<Filamento> lista;
     while (st.step()) lista.push_back(leerFilamento(st));
-    return lista;
+
+    if (!soloCriticos) return lista;
+
+    const std::vector<Filamento> matCriticos = listarCriticos();
+    std::set<std::string> clavesCriticas;
+    for (const Filamento& m : matCriticos) {
+        clavesCriticas.insert(Util::claveMaterialNormalizada(m.material) + "\n" +
+                              Util::claveMaterialNormalizada(m.marca) + "\n" +
+                              Util::claveMaterialNormalizada(m.color));
+    }
+    std::vector<Filamento> filtradas;
+    for (const Filamento& f : lista) {
+        if (!f.activo) continue;
+        const std::string k = Util::claveMaterialNormalizada(f.material) + "\n" +
+                              Util::claveMaterialNormalizada(f.marca) + "\n" +
+                              Util::claveMaterialNormalizada(f.color);
+        if (clavesCriticas.count(k) > 0) filtradas.push_back(f);
+    }
+    return filtradas;
+}
+
+std::vector<Filamento> InventarioService::listarCriticos() {
+    const std::vector<Filamento> activas = listarFilamentos("", true, false);
+    std::map<std::string, Filamento> grupos;
+    std::vector<std::string> ordenClaves;
+
+    for (const Filamento& f : activas) {
+        const std::string clave = Util::claveMaterialNormalizada(f.material) + "\n" +
+                                  Util::claveMaterialNormalizada(f.marca) + "\n" +
+                                  Util::claveMaterialNormalizada(f.color);
+        auto it = grupos.find(clave);
+        if (it == grupos.end()) {
+            grupos.emplace(clave, f);
+            ordenClaves.push_back(clave);
+        } else {
+            it->second.pesoActualG += f.pesoActualG;
+            it->second.pesoInicialG += f.pesoInicialG;
+            it->second.umbralCriticoG = std::max(it->second.umbralCriticoG, f.umbralCriticoG);
+        }
+    }
+
+    std::vector<Filamento> criticos;
+    for (const std::string& clave : ordenClaves) {
+        Filamento& grupo = grupos[clave];
+        grupo.pesoActualG = Util::redondear(grupo.pesoActualG, 4);
+        grupo.pesoInicialG = Util::redondear(grupo.pesoInicialG, 4);
+        if (grupo.pesoActualG < grupo.umbralCriticoG) {
+            criticos.push_back(grupo);
+        }
+    }
+    return criticos;
 }
 
 std::vector<Filamento> InventarioService::listarCoincidentes(const std::string& material, const std::string& marca,
@@ -162,10 +215,7 @@ double InventarioService::stockTotalCoincidente(Id filamentoId) {
 }
 
 int InventarioService::contarCriticos() {
-    Statement st = db_.prepare(
-        "SELECT COUNT(*) FROM InventarioFilamentos WHERE activo = 1 AND peso_actual_g < umbral_critico_g;");
-    st.step();
-    return st.columnInt(0);
+    return static_cast<int>(listarCriticos().size());
 }
 
 void InventarioService::ajustarPesoFilamento(Id id, double nuevoPesoG) {
@@ -272,21 +322,70 @@ void InventarioService::cambiarActivoFilamento(Id id, bool activo) {
 }
 
 void InventarioService::eliminarFilamento(Id id) {
+    Transaction tx(db_);
+    auto f = obtenerFilamento(id);
+    if (!f) throw NegocioException("La bobina no existe.");
+
+    Id reemplazoId = 0;
     {
-        Statement st = db_.prepare(
-            "SELECT (SELECT COUNT(*) FROM DetalleOrden WHERE filamento_id = ?1) + "
-            "       (SELECT COUNT(*) FROM ConsumoFilamentoOrden WHERE filamento_id = ?1);");
-        st.bindInt64(1, id);
-        st.step();
-        if (st.columnInt(0) > 0) {
-            throw NegocioException("Esta bobina aparece en ordenes de trabajo o consumos registrados y no se puede eliminar. "
-                                   "Desactivala para ocultarla del inventario.");
+        Statement stRep = db_.prepare(
+            "SELECT id FROM InventarioFilamentos "
+            "WHERE activo = 1 AND id <> ?1 "
+            "AND LOWER(TRIM(material)) = LOWER(TRIM(?2)) "
+            "AND LOWER(TRIM(marca)) = LOWER(TRIM(?3)) "
+            "AND LOWER(TRIM(color)) = LOWER(TRIM(?4)) "
+            "ORDER BY peso_actual_g DESC, id ASC LIMIT 1;");
+        stRep.bindInt64(1, id).bindText(2, f->material).bindText(3, f->marca).bindText(4, f->color);
+        if (stRep.step()) reemplazoId = stRep.columnInt64(0);
+    }
+
+    int cotizadasPendientes = 0;
+    {
+        Statement stPend = db_.prepare(
+            "SELECT COUNT(*) FROM DetalleOrden d "
+            "JOIN Ordenes o ON o.id = d.orden_id "
+            "WHERE d.filamento_id = ?1 AND o.estado = 'Cotizado';");
+        stPend.bindInt64(1, id);
+        if (stPend.step()) cotizadasPendientes = stPend.columnInt(0);
+    }
+    if (cotizadasPendientes > 0) {
+        if (reemplazoId > 0) {
+            Statement stReasig = db_.prepare(
+                "UPDATE DetalleOrden "
+                "SET filamento_id = ?1, "
+                "    material_nombre = CASE WHEN TRIM(COALESCE(material_nombre,'')) = '' THEN ?2 ELSE material_nombre END "
+                "WHERE filamento_id = ?3 "
+                "AND orden_id IN (SELECT id FROM Ordenes WHERE estado = 'Cotizado');");
+            stReasig.bindInt64(1, reemplazoId).bindText(2, f->nombreCompleto()).bindInt64(3, id);
+            stReasig.execute();
+        } else {
+            throw NegocioException(
+                "Esta bobina está asignada a cotizaciones pendientes y no tienes otra bobina activa del mismo "
+                "material. Reasigna o completa esas cotizaciones primero, o desactívala.");
         }
     }
+
+    const std::string nombreMat = f->nombreCompleto();
+    {
+        Statement stSnapDet = db_.prepare(
+            "UPDATE DetalleOrden SET material_nombre = ?1 "
+            "WHERE filamento_id = ?2 AND TRIM(COALESCE(material_nombre,'')) = '';");
+        stSnapDet.bindText(1, nombreMat).bindInt64(2, id);
+        stSnapDet.execute();
+    }
+    {
+        Statement stSnapCons = db_.prepare(
+            "UPDATE ConsumoFilamentoOrden SET material_nombre = ?1 "
+            "WHERE filamento_id = ?2 AND TRIM(COALESCE(material_nombre,'')) = '';");
+        stSnapCons.bindText(1, nombreMat).bindInt64(2, id);
+        stSnapCons.execute();
+    }
+
     Statement st = db_.prepare("DELETE FROM InventarioFilamentos WHERE id = ?1;");
     st.bindInt64(1, id);
     st.execute();
     if (db_.changes() == 0) throw NegocioException("La bobina no existe.");
+    tx.commit();
 }
 
 // =============================================================================

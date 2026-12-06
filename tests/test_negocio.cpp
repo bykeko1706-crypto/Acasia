@@ -168,7 +168,17 @@ int main() {
 
         // ---- Cliente / bobina con historial ----
         verificar(lanzaNegocio([&] { clientes.eliminar(cli.id); }), "No se elimina un cliente con ordenes");
-        verificar(lanzaNegocio([&] { inv.eliminarFilamento(pla.id); }), "No se elimina una bobina usada en ordenes");
+        {
+            Orden cotProt;
+            cotProt.clienteId = cli.id;
+            cotProt.descripcion = "Cotizacion pendiente unica bobina";
+            std::vector<DetalleOrden> detProt;
+            detProt.push_back(ordenes.crearLineaFilamento(pla.id, "Soporte", 15));
+            ordenes.crearOrden(cotProt, detProt);
+            verificar(lanzaNegocio([&] { inv.eliminarFilamento(pla.id); }),
+                      "No se elimina la unica bobina activa asignada a una cotizacion pendiente");
+            ordenes.eliminar(cotProt.id);
+        }
         ResumenCliente rc = clientes.resumen(cli.id);
         verificar(rc.numOrdenes == 2 && rc.numEntregadas == 2 && casi(rc.totalCompradoUsd, 34.28),
                   "Resumen del cliente: 2 ordenes, 34.28 USD comprados");
@@ -437,11 +447,13 @@ int main() {
         verificar(ordenes.verificarDisponibilidad(oMulti.id).empty(),
                   "Multi-bobina: valida pedido de 1100 g aunque ninguna bobina individual tenga 1100 g");
 
-        ordenes.entregarOrden(oMulti.id);
+        const std::vector<std::string> avisosMulti = ordenes.entregarOrden(oMulti.id);
         verificar(casi(inv.obtenerFilamento(b1.id)->pesoActualG, 0.0) &&
                       casi(inv.obtenerFilamento(b2.id)->pesoActualG, 300.0) &&
                       casi(inv.obtenerFilamento(b3.id)->pesoActualG, 1000.0),
                   "Multi-bobina: descuenta en cascada primero menor restante (400 g -> 0) y luego mas antigua (1000 -> 300 g)");
+        verificar(avisosMulti.empty() && inv.contarCriticos() == 1,
+                  "Material completo: vaciar b1 (0 g) NO genera alerta si quedan 1300 g de PLA Negro (solo petg critico)");
 
         const std::vector<ConsumoBobina> consumos = ordenes.obtenerConsumos(oMulti.id);
         verificar(consumos.size() == 2 && casi(consumos[0].gramosUsados, 400.0) &&
@@ -460,12 +472,52 @@ int main() {
                       casi(inv.obtenerFilamento(b3.id)->pesoActualG, 1000.0),
                   "Multi-bobina: rechazo mantiene todas las bobinas intactas (atomicidad)");
 
+        // Consumir hasta dejar todo el material bajo el umbral critico (< 150 g) si debe alertar por material
+        Orden oBajoUmbral;
+        oBajoUmbral.clienteId = cli.id;
+        oBajoUmbral.descripcion = "Consumo hasta nivel critico del material";
+        oBajoUmbral.estado = EstadoOrden::Entregado;
+        std::vector<DetalleOrden> detBajo;
+        detBajo.push_back(ordenes.crearLineaFilamento(b3.id, "Pieza grande", 1200.0));
+        const std::vector<std::string> avisosMaterial = ordenes.crearOrden(oBajoUmbral, detBajo);
+        verificar(avisosMaterial.size() == 1 && inv.contarCriticos() == 2 &&
+                      avisosMaterial[0].find("material") != std::string::npos,
+                  "Material completo: al bajar el stock combinado a 100 g emite 1 aviso por material y cuenta como 1 critico");
+        ordenes.revertirACotizado(oBajoUmbral.id);
+        ordenes.eliminar(oBajoUmbral.id);
+
+        // Eliminar bobina agotada ya usada en orden entregada conserva historial y no bloquea
+        inv.eliminarFilamento(b1.id);
+        const auto consumosPostB1 = ordenes.obtenerConsumos(oMulti.id);
+        verificar(!inv.obtenerFilamento(b1.id).has_value() &&
+                      ordenes.obtenerDetalles(oMulti.id)[0].materialNombre == b2.nombreCompleto() &&
+                      !consumosPostB1.empty() && consumosPostB1[0].filamentoId == 0 &&
+                      consumosPostB1[0].nombreBobina == "PLA Negro (Kingroon)",
+                  "Eliminar bobina usada en orden entregada funciona y conserva materialNombre en detalles/consumos");
+
+        // Reasignacion automatica al eliminar bobina usada en cotizacion cuando existe otro rollo del mismo material
+        Orden oReasig;
+        oReasig.clienteId = cli.id;
+        oReasig.descripcion = "Cotizacion con reemplazo";
+        std::vector<DetalleOrden> detReasig;
+        detReasig.push_back(ordenes.crearLineaFilamento(b2.id, "Soporte", 100.0));
+        ordenes.crearOrden(oReasig, detReasig);
+        inv.eliminarFilamento(b2.id);
+        const std::vector<DetalleOrden> detDespues = ordenes.obtenerDetalles(oReasig.id);
+        const std::vector<DetalleOrden> detMultiPostB2 = ordenes.obtenerDetalles(oMulti.id);
+        verificar(!inv.obtenerFilamento(b2.id).has_value() && detDespues.size() == 1 &&
+                      detDespues[0].filamentoId == b3.id && detMultiPostB2.size() == 1 &&
+                      detMultiPostB2[0].filamentoId == 0 &&
+                      detMultiPostB2[0].materialNombre == b2.nombreCompleto(),
+                  "Eliminar bobina de cotizacion pendiente la reasigna automaticamente a otra bobina activa del mismo material");
+        verificar(lanzaNegocio([&] { inv.eliminarFilamento(b3.id); }),
+                  "Protege eliminacion cuando es la unica bobina activa restante de una cotizacion pendiente");
+        ordenes.eliminar(oReasig.id);
+
         ordenes.revertirACotizado(oMulti.id);
-        verificar(casi(inv.obtenerFilamento(b1.id)->pesoActualG, 400.0) &&
-                      casi(inv.obtenerFilamento(b2.id)->pesoActualG, 1000.0) &&
-                      casi(inv.obtenerFilamento(b3.id)->pesoActualG, 1000.0) &&
+        verificar(casi(inv.obtenerFilamento(b3.id)->pesoActualG, 1000.0) &&
                       ordenes.obtenerConsumos(oMulti.id).empty(),
-                  "Multi-bobina: revertir devuelve exactamente lo consumido a cada bobina usada");
+                  "Multi-bobina: revertir tolera bobinas historicas eliminadas y limpia ConsumoFilamentoOrden");
         ordenes.eliminar(oMulti.id);
 
         // ---- Persistencia de logos en configuracion y cliente ----

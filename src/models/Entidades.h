@@ -160,6 +160,7 @@ struct DetalleOrden {
     std::string tipoLinea = TipoLinea::Filamento;
     std::string descripcion;
     Id filamentoId = 0;
+    std::string materialNombre;
     double gramosPieza = 0.0;
     double gramosPurgaSoporte = 0.0;
     double cantidad = 1.0;

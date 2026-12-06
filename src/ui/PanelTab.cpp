@@ -1038,13 +1038,13 @@ void PanelTab::exportarInformeHtml() {
     </tbody>
   </table>
 
-  <h2>Alertas de Inventario Crítico / Reposición</h2>
+  <h2>Alertas de Inventario Crítico / Reposición (por Material)</h2>
   <table>
     <thead>
       <tr>
-        <th>Bobina / Material</th>
-        <th class="der">Peso Inicial</th>
-        <th class="der">Disponible</th>
+        <th>Material</th>
+        <th class="der">Stock Inicial</th>
+        <th class="der">Disponible Total</th>
         <th class="der">% Restante</th>
         <th class="der">Estado</th>
       </tr>
@@ -1053,7 +1053,7 @@ void PanelTab::exportarInformeHtml() {
 
         if (criticas.empty()) {
             html += "<tr><td colspan=\"5\" style=\"text-align:center;color:#15803d;font-weight:600;\">"
-                    "Inventario saludable: ninguna bobina por debajo del umbral crítico.</td></tr>";
+                    "Inventario saludable: ningún material por debajo del umbral crítico.</td></tr>";
         } else {
             for (const Filamento& f : criticas) {
                 const std::string cls = f.estaAgotado() ? "tag-crit" : "tag-warn";
@@ -1194,7 +1194,7 @@ void PanelTab::alPintar(HDC dc, const RECT& area) {
     Ui::dibujarTarjeta(dc, cardMovimientos_, L"Libro de Caja (clic en fila para editar o eliminar)");
     Ui::dibujarTarjeta(dc, cardGanancia_, L"Desglose de Ganancia y Reposición",
                        Ui::Color::Superficie, Ui::Color::BordeTarjeta, Ui::Color::Primario);
-    Ui::dibujarTarjeta(dc, cardBobinas_, L"Alertas de Inventario Crítico");
+    Ui::dibujarTarjeta(dc, cardBobinas_, L"Alertas de Inventario Crítico (por Material)");
     Ui::dibujarTarjeta(dc, cardFormulario_,
                        movimientoEditando_ > 0 ? L"Editar Movimiento Seleccionado de Caja"
                                                : L"Registrar Ingreso, Gasto o Compra de Divisas (USDT / $ Físico)");

@@ -561,26 +561,65 @@ void OrdenesTab::llenarItems(Id filamentoInactivoPermitido) {
                    Util::claveMaterialNormalizada(x.marca) + "\n" +
                    Util::claveMaterialNormalizada(x.color);
         };
-        std::map<std::string, double> sumaGrupo;
-        std::map<std::string, int> conteoGrupo;
+        struct GrupoCombo {
+            Id repId = 0;
+            double repPeso = -1.0;
+            std::string nombre;
+            double totalG = 0.0;
+            int bobinasActivas = 0;
+            int bobinasConStock = 0;
+        };
+        std::map<std::string, GrupoCombo> grupos;
+        std::vector<std::string> ordenClaves;
+
         for (const Filamento& f : filamentos_) {
             if (!f.activo) continue;
             const std::string k = claveF(f);
-            sumaGrupo[k] += f.pesoActualG;
-            conteoGrupo[k] += 1;
-        }
-        for (const Filamento& f : filamentos_) {
-            if (!f.activo && f.id != filamentoInactivoPermitido) continue;
-            std::string etiqueta = f.nombreCompleto() + "  —  " + Ui::gramos(f.pesoActualG);
-            if (f.activo) {
-                const std::string k = claveF(f);
-                if (conteoGrupo[k] > 1) {
-                    etiqueta += "  (Total: " + Ui::gramos(sumaGrupo[k]) + ")";
-                }
+            auto it = grupos.find(k);
+            if (it == grupos.end()) {
+                GrupoCombo g;
+                g.repId = f.id;
+                g.repPeso = f.pesoActualG;
+                g.nombre = f.nombreCompleto();
+                g.totalG = f.pesoActualG;
+                g.bobinasActivas = 1;
+                g.bobinasConStock = (f.pesoActualG > 1e-9) ? 1 : 0;
+                grupos.emplace(k, g);
+                ordenClaves.push_back(k);
             } else {
-                etiqueta += " [inactiva]";
+                it->second.totalG += f.pesoActualG;
+                it->second.bobinasActivas += 1;
+                if (f.pesoActualG > 1e-9) it->second.bobinasConStock += 1;
+                if (f.pesoActualG > it->second.repPeso) {
+                    it->second.repPeso = f.pesoActualG;
+                    it->second.repId = f.id;
+                }
             }
-            Ui::comboAgregar(cbItem_, etiqueta, static_cast<LPARAM>(f.id));
+        }
+
+        for (const std::string& k : ordenClaves) {
+            const GrupoCombo& g = grupos[k];
+            std::string etiqueta = g.nombre + "  —  " + Ui::gramos(g.totalG);
+            if (g.bobinasActivas > 1) {
+                if (g.bobinasConStock > 0) {
+                    etiqueta += " (" + std::to_string(g.bobinasConStock) +
+                                (g.bobinasConStock == 1 ? " bobina)" : " bobinas)");
+                } else {
+                    etiqueta += " (agotado)";
+                }
+            }
+            Ui::comboAgregar(cbItem_, etiqueta, static_cast<LPARAM>(g.repId));
+        }
+
+        if (filamentoInactivoPermitido > 0) {
+            for (const Filamento& f : filamentos_) {
+                if (f.id == filamentoInactivoPermitido && !f.activo &&
+                    grupos.find(claveF(f)) == grupos.end()) {
+                    const std::string etiqueta = f.nombreCompleto() + "  —  " + Ui::gramos(f.pesoActualG) + " [inactiva]";
+                    Ui::comboAgregar(cbItem_, etiqueta, static_cast<LPARAM>(f.id));
+                    break;
+                }
+            }
         }
     }
     if (Ui::comboCantidad(cbItem_) > 0) Ui::comboSeleccionar(cbItem_, 0);
@@ -773,7 +812,7 @@ void OrdenesTab::ajustarControlesLinea() {
     EnableWindow(btnAgregar_, ed ? TRUE : FALSE);
     EnableWindow(btnQuitar_, ed ? TRUE : FALSE);
 
-    Ui::ponerTexto(lblItem_, tipo == 0 ? "Bobina:" : "—");
+    Ui::ponerTexto(lblItem_, tipo == 0 ? "Material:" : "—");
     Ui::ponerTexto(lblDescLinea_, tipo == 1 ? "Servicio:" : "Pieza:");
     Ui::pista(edDescLinea_, tipo == 1 ? "Ej. modelado 3D o pintura" : "nombre de la pieza");
     SetWindowTextW(btnAgregar_, lineaEditando_ >= 0 ? L"Actualizar" : L"+ Agregar");
@@ -793,7 +832,35 @@ void OrdenesTab::seleccionarLinea(int indice) {
     if (d.tipoLinea == TipoLinea::Filamento) {
         Ui::comboSeleccionar(cbTipo_, 0);
         llenarItems(d.filamentoId);
-        const int idxBobina = Ui::comboBuscarDato(cbItem_, static_cast<LPARAM>(d.filamentoId));
+        int idxBobina = Ui::comboBuscarDato(cbItem_, static_cast<LPARAM>(d.filamentoId));
+        if (idxBobina < 0) {
+            std::string claveBuscada;
+            for (const Filamento& f : filamentos_) {
+                if ((d.filamentoId > 0 && f.id == d.filamentoId) ||
+                    (!d.materialNombre.empty() && f.nombreCompleto() == d.materialNombre)) {
+                    claveBuscada = Util::claveMaterialNormalizada(f.material) + "\n" +
+                                   Util::claveMaterialNormalizada(f.marca) + "\n" +
+                                   Util::claveMaterialNormalizada(f.color);
+                    break;
+                }
+            }
+            if (!claveBuscada.empty()) {
+                const int n = Ui::comboCantidad(cbItem_);
+                for (int i = 0; i < n; ++i) {
+                    const Id candId = static_cast<Id>(Ui::comboDato(cbItem_, i));
+                    for (const Filamento& f : filamentos_) {
+                        if (f.id == candId) {
+                            const std::string k = Util::claveMaterialNormalizada(f.material) + "\n" +
+                                                  Util::claveMaterialNormalizada(f.marca) + "\n" +
+                                                  Util::claveMaterialNormalizada(f.color);
+                            if (k == claveBuscada) idxBobina = i;
+                            break;
+                        }
+                    }
+                    if (idxBobina >= 0) break;
+                }
+            }
+        }
         if (idxBobina >= 0) Ui::comboSeleccionar(cbItem_, idxBobina);
         Ui::ponerTexto(edDescLinea_, d.descripcion);
         Ui::ponerTexto(edGramos_, Ui::numeroCorto(d.gramosPieza, 2));
@@ -864,6 +931,7 @@ bool OrdenesTab::construirLineaBorrador(DetalleOrden& out) const {
         out = DetalleOrden();
         out.tipoLinea = TipoLinea::Filamento;
         out.filamentoId = filId;
+        out.materialNombre = bobina->nombreCompleto();
         out.descripcion = Util::recortar(Ui::textoDe(edDescLinea_));
         out.gramosPieza = gramos;
         out.gramosPurgaSoporte = purga;
@@ -905,7 +973,7 @@ std::string OrdenesTab::nombreMaterial(const DetalleOrden& linea) const {
         for (const Filamento& f : filamentos_) {
             if (f.id == linea.filamentoId) return f.nombreCompleto();
         }
-        return "(bobina)";
+        return !linea.materialNombre.empty() ? linea.materialNombre : "(material)";
     }
     return "Servicio adicional";
 }

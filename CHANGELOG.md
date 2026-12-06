@@ -4,6 +4,16 @@ Control oficial de versiones de **Acasia — Gestión Operativa y Contable 3D**.
 
 ---
 
+## v1.2.1 (2026-12-06)
+
+### Mejoras y correcciones
+- **Cotización, alertas y eliminación de bobinas orientadas por material completo**:
+  - **Selector unificado por material en Órdenes y Cotizaciones**: las bobinas activas que comparten `(material, marca, color)` ahora aparecen agrupadas como un solo material con su stock total combinado (ej. `PLA Negro (Kingroon) — 2,400.0 g (3 bobinas)`).
+  - **Notificaciones y alertas críticas por material**: agotar una bobina individual (`0 g`) ya no genera alertas ni falsos avisos críticos mientras exista stock suficiente del mismo material; `PanelTab`, `InventarioTab` y el Informe Ejecutivo HTML evalúan el stock combinado por material.
+  - **Eliminación libre de bobinas vacías o ya utilizadas**: `DetalleOrden` y `ConsumoFilamentoOrden` guardan `material_nombre` y usan `ON DELETE SET NULL` (con migración automática de bases v1.2 existentes). Si eliminas una bobina asignada a una cotización pendiente y existe otro rollo activo del mismo material, el sistema la reasigna automáticamente; las órdenes entregadas conservan intacto su historial y montos.
+
+---
+
 ## v1.2 (2026-12-06)
 
 ### Novedades principales

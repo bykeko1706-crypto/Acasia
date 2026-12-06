@@ -329,7 +329,10 @@ void InventarioTab::recargarFilamentos() {
     const std::string resumenTxt = "Bobinas: " + std::to_string(filamentos_.size()) +
                                    "   |   Disponible: " + Util::formato(totalGramos / 1000.0, 2) + " kg" +
                                    "   |   Valor Stock: " + Ui::usd(totalValorUsd) +
-                                   (criticas > 0 ? ("   |   Alertas: " + std::to_string(criticas) + " críticas") : "");
+                                   (criticas > 0
+                                        ? ("   |   Alertas: " + std::to_string(criticas) +
+                                           (criticas == 1 ? " material crítico" : " materiales críticos"))
+                                        : "");
     Ui::ponerTexto(lblResumenInv_, resumenTxt);
 }
 
@@ -481,7 +484,8 @@ void InventarioTab::alternarActivoFilamento() {
 void InventarioTab::eliminarFilamento() {
     if (filActual_.id == 0) return;
     if (!Ui::confirmar(hwnd_, "¿Eliminar definitivamente la bobina \"" + filActual_.nombreCompleto() +
-                                  "\"?\nSi ya se usó en órdenes no se podrá eliminar (desactívala en su lugar).")) {
+                                  "\"?\nLas cotizaciones pendientes se reasignarán automáticamente si tienes otra "
+                                  "bobina activa del mismo material, y el historial de órdenes entregadas se conservará.")) {
         return;
     }
     Ui::ejecutarSeguro(hwnd_, [this] {

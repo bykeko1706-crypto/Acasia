@@ -154,6 +154,74 @@ INSERT INTO MovimientosCaja (tipo, categoria, monto_usd, filamento_id) VALUES ('
         std::remove(ruta);
         std::remove("test_migracion_v1.db-wal");
         std::remove("test_migracion_v1.db-shm");
+
+        // ---------- Migracion desde v1.2 (ON DELETE RESTRICT sin material_nombre) ----------
+        const char* rutaOldMat = "test_migracion_mat.db";
+        std::remove(rutaOldMat);
+        std::remove("test_migracion_mat.db-wal");
+        std::remove("test_migracion_mat.db-shm");
+        {
+            sqlite3* raw = nullptr;
+            sqlite3_open(rutaOldMat, &raw);
+            const char* sqlOld = R"SQL(
+PRAGMA foreign_keys = ON;
+CREATE TABLE Clientes (id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT NOT NULL, documento TEXT NOT NULL DEFAULT '',
+  telefono TEXT NOT NULL DEFAULT '', correo TEXT NOT NULL DEFAULT '', notas TEXT NOT NULL DEFAULT '',
+  logo_ruta TEXT NOT NULL DEFAULT '', activo INTEGER NOT NULL DEFAULT 1,
+  fecha_registro TEXT NOT NULL DEFAULT (datetime('now','localtime')));
+CREATE TABLE InventarioFilamentos (id INTEGER PRIMARY KEY AUTOINCREMENT, material TEXT NOT NULL, marca TEXT NOT NULL DEFAULT '',
+  color TEXT NOT NULL DEFAULT '', peso_inicial_g REAL NOT NULL, peso_actual_g REAL NOT NULL, costo_por_gramo REAL NOT NULL,
+  precio_venta_gramo REAL NOT NULL DEFAULT 0, umbral_critico_g REAL NOT NULL DEFAULT 150,
+  fecha_compra TEXT NOT NULL DEFAULT (date('now')), notas TEXT NOT NULL DEFAULT '', activo INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE Maquinas (id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT NOT NULL, modelo TEXT NOT NULL DEFAULT '',
+  tarifa_hora_usd REAL NOT NULL DEFAULT 0, notas TEXT NOT NULL DEFAULT '', activo INTEGER NOT NULL DEFAULT 1,
+  fecha_registro TEXT NOT NULL DEFAULT (datetime('now','localtime')));
+CREATE TABLE Ordenes (id INTEGER PRIMARY KEY AUTOINCREMENT, cliente_id INTEGER NOT NULL REFERENCES Clientes(id),
+  descripcion TEXT NOT NULL, estado TEXT NOT NULL DEFAULT 'Cotizado' CHECK (estado IN ('Cotizado','Entregado')),
+  fecha_creacion TEXT NOT NULL DEFAULT (datetime('now','localtime')), fecha_entrega_estimada TEXT, fecha_completada TEXT,
+  horas_impresion REAL NOT NULL DEFAULT 0, tarifa_hora_usd REAL NOT NULL DEFAULT 0, margen_porcentaje REAL NOT NULL DEFAULT 40,
+  costo_material_usd REAL NOT NULL DEFAULT 0, costo_maquina_usd REAL NOT NULL DEFAULT 0, costo_extras_usd REAL NOT NULL DEFAULT 0,
+  costo_total_usd REAL NOT NULL DEFAULT 0, precio_sugerido_usd REAL NOT NULL DEFAULT 0, precio_final_usd REAL NOT NULL DEFAULT 0,
+  inventario_descontado INTEGER NOT NULL DEFAULT 0, notas TEXT NOT NULL DEFAULT '',
+  maquina_id INTEGER REFERENCES Maquinas(id));
+CREATE TABLE DetalleOrden (id INTEGER PRIMARY KEY AUTOINCREMENT, orden_id INTEGER NOT NULL REFERENCES Ordenes(id) ON DELETE CASCADE,
+  tipo_linea TEXT NOT NULL CHECK (tipo_linea IN ('Filamento','Servicio')), descripcion TEXT NOT NULL DEFAULT '',
+  filamento_id INTEGER REFERENCES InventarioFilamentos(id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  gramos_pieza REAL NOT NULL DEFAULT 0, gramos_purga_soporte REAL NOT NULL DEFAULT 0,
+  cantidad REAL NOT NULL DEFAULT 1, costo_unitario_usd REAL NOT NULL DEFAULT 0,
+  subtotal_usd REAL NOT NULL DEFAULT 0, precio_manual_usd REAL NOT NULL DEFAULT 0,
+  CHECK ((tipo_linea = 'Filamento' AND filamento_id IS NOT NULL) OR (tipo_linea = 'Servicio')));
+CREATE TABLE ConsumoFilamentoOrden (id INTEGER PRIMARY KEY AUTOINCREMENT,
+  orden_id INTEGER NOT NULL REFERENCES Ordenes(id) ON DELETE CASCADE,
+  filamento_id INTEGER NOT NULL REFERENCES InventarioFilamentos(id) ON UPDATE CASCADE ON DELETE RESTRICT,
+  gramos_usados REAL NOT NULL, costo_total_usd REAL NOT NULL DEFAULT 0,
+  fecha TEXT NOT NULL DEFAULT (datetime('now','localtime')));
+CREATE TABLE Configuracion (clave TEXT PRIMARY KEY, valor TEXT NOT NULL DEFAULT '', descripcion TEXT NOT NULL DEFAULT '',
+  actualizado TEXT NOT NULL DEFAULT (datetime('now','localtime')));
+PRAGMA user_version = 2;
+INSERT INTO Clientes (nombre) VALUES ('Cliente Hist');
+INSERT INTO InventarioFilamentos (material, marca, color, peso_inicial_g, peso_actual_g, costo_por_gramo, precio_venta_gramo)
+  VALUES ('PLA', 'Kingroon', 'Negro', 1000, 0, 0.02, 0.02);
+INSERT INTO Ordenes (cliente_id, descripcion, estado, inventario_descontado, precio_final_usd) VALUES (1, 'Trabajo Entregado', 'Entregado', 1, 20);
+INSERT INTO DetalleOrden (orden_id, tipo_linea, descripcion, filamento_id, gramos_pieza, subtotal_usd)
+  VALUES (1, 'Filamento', 'Pieza', 1, 1000, 20);
+INSERT INTO ConsumoFilamentoOrden (orden_id, filamento_id, gramos_usados, costo_total_usd) VALUES (1, 1, 1000, 20);
+)SQL";
+            char* err = nullptr;
+            sqlite3_exec(raw, sqlOld, nullptr, nullptr, &err);
+            sqlite3_free(err);
+            sqlite3_close(raw);
+        }
+        db.open(rutaOldMat);
+        db.execute("DELETE FROM InventarioFilamentos WHERE id = 1;");
+        verificar(contar(db, "SELECT COUNT(*) FROM DetalleOrden WHERE filamento_id IS NULL AND material_nombre = 'PLA Negro (Kingroon)';") == 1,
+                  "Migracion material: DetalleOrden pasa a ON DELETE SET NULL y conserva material_nombre");
+        verificar(contar(db, "SELECT COUNT(*) FROM ConsumoFilamentoOrden WHERE filamento_id IS NULL AND material_nombre = 'PLA Negro (Kingroon)';") == 1,
+                  "Migracion material: ConsumoFilamentoOrden pasa a ON DELETE SET NULL y conserva material_nombre");
+        db.close();
+        std::remove(rutaOldMat);
+        std::remove("test_migracion_mat.db-wal");
+        std::remove("test_migracion_mat.db-shm");
     } catch (const std::exception& e) {
         std::cout << "[FALLO] Excepcion: " << e.what() << "\n";
         ++fallos;

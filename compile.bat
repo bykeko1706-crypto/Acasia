@@ -11,7 +11,7 @@ REM         compile.bat negocio  -> compila y ejecuta la prueba de logica de neg
 REM         compile.bat clean    -> borra la carpeta build
 REM ============================================================================
 
-set "APP_VER=1.2"
+set "APP_VER=1.2.1"
 if exist VERSION for /f "usebackq tokens=1" %%v in ("VERSION") do set "APP_VER=%%v"
 
 if /i "%~1"=="clean" (
