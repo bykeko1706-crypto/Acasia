@@ -1,12 +1,15 @@
 // =============================================================================
-//  Pixel Studio - DatabaseManager.cpp  (Capa de datos simplificada)
+//  Acasia - DatabaseManager.cpp  (Capa de datos SQLite3)
 // =============================================================================
 #include "DatabaseManager.h"
 
 #include <windows.h>
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <locale>
+#include <sstream>
 #include <utility>
 
 namespace Texto {
@@ -134,7 +137,9 @@ double Statement::columnDouble(int columna) const { return sqlite3_column_double
 std::string Statement::columnText(int columna) const {
     const unsigned char* texto = sqlite3_column_text(stmt_, columna);
     if (!texto) return std::string();
-    return std::string(reinterpret_cast<const char*>(texto));
+    const int bytes = sqlite3_column_bytes(stmt_, columna);
+    if (bytes <= 0) return std::string();
+    return std::string(reinterpret_cast<const char*>(texto), static_cast<size_t>(bytes));
 }
 
 // =============================================================================
@@ -190,6 +195,91 @@ void DatabaseManager::close() {
     db_ = nullptr;
 }
 
+void DatabaseManager::backupTo(const std::string& rutaDestinoUtf8) {
+    requireOpen();
+    sqlite3* destino = nullptr;
+    int rc = sqlite3_open_v2(rutaDestinoUtf8.c_str(), &destino,
+                             SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nullptr);
+    if (rc != SQLITE_OK) {
+        std::string msg = destino ? sqlite3_errmsg(destino) : "memoria insuficiente";
+        if (destino) sqlite3_close(destino);
+        throw DatabaseException("No se pudo crear el archivo de respaldo: " + msg, rc);
+    }
+
+    sqlite3_backup* bk = sqlite3_backup_init(destino, "main", db_, "main");
+    if (!bk) {
+        std::string msg = sqlite3_errmsg(destino);
+        sqlite3_close(destino);
+        throw DatabaseException("No se pudo iniciar el respaldo en caliente de SQLite: " + msg, rc);
+    }
+    rc = sqlite3_backup_step(bk, -1);
+    const int rcFin = sqlite3_backup_finish(bk);
+    sqlite3_close(destino);
+
+    if (rc != SQLITE_DONE && rc != SQLITE_OK) {
+        throw DatabaseException("Error al copiar los datos durante el respaldo (SQLite).", rc);
+    }
+    if (rcFin != SQLITE_OK) {
+        throw DatabaseException("Error al finalizar el archivo de respaldo (SQLite).", rcFin);
+    }
+}
+
+bool DatabaseManager::validarArchivoRespaldo(const std::string& rutaUtf8, std::string& motivoError) {
+    motivoError.clear();
+    sqlite3* test = nullptr;
+    const int rc = sqlite3_open_v2(rutaUtf8.c_str(), &test, SQLITE_OPEN_READONLY, nullptr);
+    if (rc != SQLITE_OK) {
+        motivoError = test ? sqlite3_errmsg(test) : "No se pudo abrir el archivo.";
+        if (test) sqlite3_close(test);
+        return false;
+    }
+
+    bool valido = false;
+    {
+        sqlite3_stmt* st = nullptr;
+        if (sqlite3_prepare_v2(test, "PRAGMA quick_check;", -1, &st, nullptr) == SQLITE_OK && st) {
+            if (sqlite3_step(st) == SQLITE_ROW) {
+                const unsigned char* txt = sqlite3_column_text(st, 0);
+                if (txt && std::string(reinterpret_cast<const char*>(txt)) == "ok") {
+                    valido = true;
+                } else {
+                    motivoError = txt ? std::string(reinterpret_cast<const char*>(txt)) : "quick_check falló.";
+                }
+            } else {
+                motivoError = "El archivo no es una base de datos SQLite válida.";
+            }
+            sqlite3_finalize(st);
+        } else {
+            motivoError = "El archivo no es una base de datos SQLite válida.";
+        }
+    }
+
+    if (valido) {
+        const char* requeridas[] = {"Clientes", "InventarioFilamentos", "Ordenes", "Configuracion"};
+        for (const char* tabla : requeridas) {
+            sqlite3_stmt* st = nullptr;
+            if (sqlite3_prepare_v2(test,
+                                   "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1;",
+                                   -1, &st, nullptr) != SQLITE_OK || !st) {
+                valido = false;
+                motivoError = "No se pudo inspeccionar las tablas del respaldo.";
+                break;
+            }
+            sqlite3_bind_text(st, 1, tabla, -1, SQLITE_STATIC);
+            const bool existe = (sqlite3_step(st) == SQLITE_ROW);
+            sqlite3_finalize(st);
+            if (!existe) {
+                valido = false;
+                motivoError = std::string("El archivo no parece ser un respaldo de Acasia (falta tabla ") + tabla + ").";
+                break;
+            }
+        }
+    }
+
+    sqlite3_close(test);
+    return valido;
+}
+
 void DatabaseManager::execute(const std::string& sql) {
     requireOpen();
     char* err = nullptr;
@@ -219,25 +309,41 @@ void DatabaseManager::begin() {
 void DatabaseManager::commit() {
     requireOpen();
     if (txDepth_ == 0) throw DatabaseException("No hay una transaccion activa para confirmar.");
-    if (txDepth_ == 1) {
-        execute("COMMIT;");
-    } else {
-        execute("RELEASE SAVEPOINT sp_" + std::to_string(txDepth_ - 1) + ";");
+    try {
+        if (txDepth_ == 1) {
+            execute("COMMIT;");
+        } else {
+            execute("RELEASE SAVEPOINT sp_" + std::to_string(txDepth_ - 1) + ";");
+        }
+        --txDepth_;
+    } catch (...) {
+        if (sqlite3_get_autocommit(db_) != 0) txDepth_ = 0;
+        throw;
     }
-    --txDepth_;
+    if (sqlite3_get_autocommit(db_) != 0) txDepth_ = 0;
 }
 
 void DatabaseManager::rollback() {
     requireOpen();
     if (txDepth_ == 0) return;
-    if (txDepth_ == 1) {
-        execute("ROLLBACK;");
-    } else {
-        const std::string nombre = "sp_" + std::to_string(txDepth_ - 1);
-        execute("ROLLBACK TO SAVEPOINT " + nombre + ";");
-        execute("RELEASE SAVEPOINT " + nombre + ";");
+    if (sqlite3_get_autocommit(db_) != 0) {
+        txDepth_ = 0;
+        return;
     }
-    --txDepth_;
+    try {
+        if (txDepth_ == 1) {
+            execute("ROLLBACK;");
+        } else {
+            const std::string nombre = "sp_" + std::to_string(txDepth_ - 1);
+            execute("ROLLBACK TO SAVEPOINT " + nombre + ";");
+            execute("RELEASE SAVEPOINT " + nombre + ";");
+        }
+        --txDepth_;
+    } catch (...) {
+        if (sqlite3_get_autocommit(db_) != 0) txDepth_ = 0;
+        throw;
+    }
+    if (sqlite3_get_autocommit(db_) != 0) txDepth_ = 0;
 }
 
 sqlite3_int64 DatabaseManager::lastInsertId() const {
@@ -265,9 +371,10 @@ std::string DatabaseManager::getConfig(const std::string& clave, const std::stri
 double DatabaseManager::getConfigDouble(const std::string& clave, double porDefecto) {
     std::string texto = getConfig(clave, "");
     if (texto.empty()) return porDefecto;
-    char* fin = nullptr;
-    double valor = std::strtod(texto.c_str(), &fin);
-    if (fin == texto.c_str()) return porDefecto;
+    std::istringstream is(texto);
+    is.imbue(std::locale::classic());
+    double valor = porDefecto;
+    if (!(is >> valor) || !std::isfinite(valor)) return porDefecto;
     return valor;
 }
 
@@ -312,7 +419,10 @@ void DatabaseManager::migrarV1aV2() {
             "CASE WHEN estado = 'Entregado' THEN 'Entregado' "
             "     WHEN estado IN ('Imprimiendo','Post-procesado') AND inventario_descontado = 1 THEN 'Entregado' "
             "     ELSE 'Cotizado' END AS estado, "
-            "fecha_creacion, fecha_entrega_estimada, fecha_completada, horas_impresion, tarifa_hora_usd, "
+            "fecha_creacion, fecha_entrega_estimada, "
+            "CASE WHEN (estado = 'Entregado' OR (estado IN ('Imprimiendo','Post-procesado') AND inventario_descontado = 1)) "
+            "     THEN COALESCE(fecha_completada, fecha_creacion) ELSE fecha_completada END AS fecha_completada, "
+            "horas_impresion, tarifa_hora_usd, "
             "margen_porcentaje, costo_material_usd, costo_maquina_usd, costo_extras_usd, costo_total_usd, "
             "precio_sugerido_usd, precio_final_usd, inventario_descontado, notas "
             "FROM Ordenes WHERE estado <> 'Cancelado';");
@@ -320,12 +430,17 @@ void DatabaseManager::migrarV1aV2() {
         if (tablaExiste("DetalleOrden")) {
             // Las lineas de insumo pasan a ser lineas de servicio (sin vinculo a stock).
             execute(
-                "CREATE TEMP TABLE m_detalle AS SELECT id, orden_id, "
-                "CASE WHEN tipo_linea = 'Insumo' THEN 'Servicio' ELSE tipo_linea END AS tipo_linea, "
-                "descripcion, "
-                "CASE WHEN tipo_linea = 'Filamento' THEN filamento_id ELSE NULL END AS filamento_id, "
-                "gramos_pieza, gramos_purga_soporte, cantidad, costo_unitario_usd, subtotal_usd "
-                "FROM DetalleOrden WHERE orden_id IN (SELECT id FROM m_ordenes);");
+                "CREATE TEMP TABLE m_detalle AS SELECT d.id, d.orden_id, "
+                "CASE WHEN d.tipo_linea = 'Insumo' THEN 'Servicio' ELSE d.tipo_linea END AS tipo_linea, "
+                "d.descripcion, "
+                "CASE WHEN d.tipo_linea = 'Filamento' THEN d.filamento_id ELSE NULL END AS filamento_id, "
+                "CASE WHEN d.tipo_linea = 'Filamento' AND f.id IS NOT NULL THEN TRIM(f.material "
+                "  || CASE WHEN COALESCE(f.color,'') <> '' THEN ' ' || f.color ELSE '' END "
+                "  || CASE WHEN COALESCE(f.marca,'') <> '' THEN ' (' || f.marca || ')' ELSE '' END) ELSE '' END AS material_nombre, "
+                "d.gramos_pieza, d.gramos_purga_soporte, d.cantidad, d.costo_unitario_usd, d.subtotal_usd "
+                "FROM DetalleOrden d "
+                "LEFT JOIN InventarioFilamentos f ON f.id = d.filamento_id "
+                "WHERE d.orden_id IN (SELECT id FROM m_ordenes);");
         }
     }
 
@@ -349,10 +464,10 @@ void DatabaseManager::migrarV1aV2() {
     execute("DROP TABLE IF EXISTS Ordenes;");
     execute("DROP TABLE IF EXISTS Insumos;");
 
-    // Bobinas: columna nueva de precio de venta por gramo (+60% sobre el costo).
+    // Bobinas: columna precio_venta_gramo igual al costo real (el margen se aplica en la orden).
     if (tablaExiste("InventarioFilamentos") && !columnaExiste("InventarioFilamentos", "precio_venta_gramo")) {
         execute("ALTER TABLE InventarioFilamentos ADD COLUMN precio_venta_gramo REAL NOT NULL DEFAULT 0;");
-        execute("UPDATE InventarioFilamentos SET precio_venta_gramo = ROUND(costo_por_gramo * 1.60, 4);");
+        execute("UPDATE InventarioFilamentos SET precio_venta_gramo = costo_por_gramo;");
     }
 
     // Esquema nuevo y devolver los datos.
@@ -367,8 +482,8 @@ void DatabaseManager::migrarV1aV2() {
     }
     if (tablaExiste("m_detalle")) {
         execute(
-            "INSERT INTO DetalleOrden (id, orden_id, tipo_linea, descripcion, filamento_id, gramos_pieza, "
-            "gramos_purga_soporte, cantidad, costo_unitario_usd, subtotal_usd) SELECT * FROM m_detalle;");
+            "INSERT INTO DetalleOrden (id, orden_id, tipo_linea, descripcion, filamento_id, material_nombre, "
+            "gramos_pieza, gramos_purga_soporte, cantidad, costo_unitario_usd, subtotal_usd) SELECT * FROM m_detalle;");
         execute("DROP TABLE m_detalle;");
     }
     if (tablaExiste("m_caja")) {
@@ -418,8 +533,7 @@ CREATE TABLE DetalleOrden_new (
     cantidad             REAL    NOT NULL DEFAULT 1 CHECK (cantidad > 0),
     costo_unitario_usd   REAL    NOT NULL DEFAULT 0 CHECK (costo_unitario_usd >= 0),
     subtotal_usd         REAL    NOT NULL DEFAULT 0 CHECK (subtotal_usd >= 0),
-    precio_manual_usd    REAL    NOT NULL DEFAULT 0 CHECK (precio_manual_usd >= 0),
-    CHECK (tipo_linea IN ('Filamento','Servicio'))
+    precio_manual_usd    REAL    NOT NULL DEFAULT 0 CHECK (precio_manual_usd >= 0)
 );
 )SQL");
         const std::string matSelect =
@@ -505,6 +619,7 @@ void DatabaseManager::initializeSchema() {
     }
     if (requiereFKOff) execute("PRAGMA foreign_keys = OFF;");
     try {
+        const int versionPrevia = schemaVersion();
         Transaction tx(*this);
         if (hayEsquemaViejo) migrarV1aV2();
         createTables();
@@ -515,15 +630,42 @@ void DatabaseManager::initializeSchema() {
             execute("ALTER TABLE Ordenes ADD COLUMN maquina_id INTEGER "
                     "REFERENCES Maquinas(id) ON UPDATE CASCADE ON DELETE SET NULL;");
         }
+        if (tablaExiste("Ordenes") && !columnaExiste("Ordenes", "notas_internas")) {
+            execute("ALTER TABLE Ordenes ADD COLUMN notas_internas TEXT NOT NULL DEFAULT '';");
+        }
         if (tablaExiste("Clientes") && !columnaExiste("Clientes", "logo_ruta")) {
             execute("ALTER TABLE Clientes ADD COLUMN logo_ruta TEXT NOT NULL DEFAULT '';");
         }
+        if (tablaExiste("MovimientosCaja") && !columnaExiste("MovimientosCaja", "moneda_pago")) {
+            execute("ALTER TABLE MovimientosCaja ADD COLUMN moneda_pago TEXT NOT NULL DEFAULT 'Local' "
+                    "CHECK (moneda_pago IN ('Local','USDT','USD_Fisico'));");
+        }
+        if (tablaExiste("MovimientosCaja") && !columnaExiste("MovimientosCaja", "es_compra_inventario")) {
+            execute("ALTER TABLE MovimientosCaja ADD COLUMN es_compra_inventario INTEGER NOT NULL DEFAULT 0 "
+                    "CHECK (es_compra_inventario IN (0,1));");
+        }
+        if (tablaExiste("MovimientosCaja") && !columnaExiste("MovimientosCaja", "tasa_bcv_ref")) {
+            execute("ALTER TABLE MovimientosCaja ADD COLUMN tasa_bcv_ref REAL NOT NULL DEFAULT 0 "
+                    "CHECK (tasa_bcv_ref >= 0);");
+        }
+        if (tablaExiste("MermasFilamento") && !columnaExiste("MermasFilamento", "maquina_nombre")) {
+            execute("ALTER TABLE MermasFilamento ADD COLUMN maquina_nombre TEXT NOT NULL DEFAULT '';");
+        }
         migrarDetalleYConsumoMaterial();
+        if (versionPrevia < 3) {
+            execute("UPDATE MovimientosCaja SET es_compra_inventario = 1 "
+                    "WHERE tipo = 'Egreso' AND (filamento_id IS NOT NULL OR categoria = 'Compra filamento');");
+            execute("UPDATE InventarioFilamentos SET precio_venta_gramo = costo_por_gramo "
+                    "WHERE ABS(precio_venta_gramo - costo_por_gramo) > 0.00001;");
+            execute("UPDATE MermasFilamento SET maquina_nombre = COALESCE("
+                    "(SELECT nombre FROM Maquinas WHERE Maquinas.id = MermasFilamento.maquina_id), '') "
+                    "WHERE TRIM(COALESCE(maquina_nombre,'')) = '' AND maquina_id IS NOT NULL;");
+        }
         createViews();
         createIndexes();
         insertDefaults();
         inicializarMaquinas();
-        execute("PRAGMA user_version = 2;");
+        execute("PRAGMA user_version = 3;");
         tx.commit();
     } catch (...) {
         if (requiereFKOff) { try { execute("PRAGMA foreign_keys = ON;"); } catch (...) {} }
@@ -590,14 +732,15 @@ CREATE TABLE IF NOT EXISTS Ordenes (
     horas_impresion        REAL    NOT NULL DEFAULT 0 CHECK (horas_impresion >= 0),
     tarifa_hora_usd        REAL    NOT NULL DEFAULT 0 CHECK (tarifa_hora_usd >= 0),
     margen_porcentaje      REAL    NOT NULL DEFAULT 40 CHECK (margen_porcentaje >= 0),
-    costo_material_usd     REAL    NOT NULL DEFAULT 0,
-    costo_maquina_usd      REAL    NOT NULL DEFAULT 0,
-    costo_extras_usd       REAL    NOT NULL DEFAULT 0,
-    costo_total_usd        REAL    NOT NULL DEFAULT 0,
-    precio_sugerido_usd    REAL    NOT NULL DEFAULT 0,
+    costo_material_usd     REAL    NOT NULL DEFAULT 0 CHECK (costo_material_usd >= 0),
+    costo_maquina_usd      REAL    NOT NULL DEFAULT 0 CHECK (costo_maquina_usd >= 0),
+    costo_extras_usd       REAL    NOT NULL DEFAULT 0 CHECK (costo_extras_usd >= 0),
+    costo_total_usd        REAL    NOT NULL DEFAULT 0 CHECK (costo_total_usd >= 0),
+    precio_sugerido_usd    REAL    NOT NULL DEFAULT 0 CHECK (precio_sugerido_usd >= 0),
     precio_final_usd       REAL    NOT NULL DEFAULT 0 CHECK (precio_final_usd >= 0),
     inventario_descontado  INTEGER NOT NULL DEFAULT 0 CHECK (inventario_descontado IN (0,1)),
     notas                  TEXT    NOT NULL DEFAULT '',
+    notas_internas         TEXT    NOT NULL DEFAULT '',
     maquina_id             INTEGER REFERENCES Maquinas(id) ON UPDATE CASCADE ON DELETE SET NULL
 );
 )SQL");
@@ -615,24 +758,26 @@ CREATE TABLE IF NOT EXISTS DetalleOrden (
     cantidad             REAL    NOT NULL DEFAULT 1 CHECK (cantidad > 0),
     costo_unitario_usd   REAL    NOT NULL DEFAULT 0 CHECK (costo_unitario_usd >= 0),
     subtotal_usd         REAL    NOT NULL DEFAULT 0 CHECK (subtotal_usd >= 0),
-    precio_manual_usd    REAL    NOT NULL DEFAULT 0 CHECK (precio_manual_usd >= 0),
-    CHECK (tipo_linea IN ('Filamento','Servicio'))
+    precio_manual_usd    REAL    NOT NULL DEFAULT 0 CHECK (precio_manual_usd >= 0)
 );
 )SQL");
 
     execute(R"SQL(
 CREATE TABLE IF NOT EXISTS MovimientosCaja (
-    id            INTEGER PRIMARY KEY AUTOINCREMENT,
-    fecha         TEXT    NOT NULL DEFAULT (datetime('now','localtime')),
-    tipo          TEXT    NOT NULL CHECK (tipo IN ('Ingreso','Egreso')),
-    categoria     TEXT    NOT NULL DEFAULT 'General',
-    concepto      TEXT    NOT NULL DEFAULT '',
-    monto_usd     REAL    NOT NULL CHECK (monto_usd > 0),
-    tasa_cambio   REAL    NOT NULL DEFAULT 1 CHECK (tasa_cambio > 0),
-    monto_local   REAL    NOT NULL DEFAULT 0,
-    orden_id      INTEGER REFERENCES Ordenes(id)               ON UPDATE CASCADE ON DELETE CASCADE,
-    filamento_id  INTEGER REFERENCES InventarioFilamentos(id)  ON UPDATE CASCADE ON DELETE SET NULL,
-    notas         TEXT    NOT NULL DEFAULT ''
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    fecha                TEXT    NOT NULL DEFAULT (datetime('now','localtime')),
+    tipo                 TEXT    NOT NULL CHECK (tipo IN ('Ingreso','Egreso')),
+    categoria            TEXT    NOT NULL DEFAULT 'General',
+    concepto             TEXT    NOT NULL DEFAULT '',
+    monto_usd            REAL    NOT NULL CHECK (monto_usd > 0),
+    tasa_cambio          REAL    NOT NULL DEFAULT 1 CHECK (tasa_cambio > 0),
+    monto_local          REAL    NOT NULL DEFAULT 0 CHECK (monto_local >= 0),
+    orden_id             INTEGER REFERENCES Ordenes(id)               ON UPDATE CASCADE ON DELETE CASCADE,
+    filamento_id         INTEGER REFERENCES InventarioFilamentos(id)  ON UPDATE CASCADE ON DELETE SET NULL,
+    moneda_pago          TEXT    NOT NULL DEFAULT 'Local' CHECK (moneda_pago IN ('Local','USDT','USD_Fisico')),
+    es_compra_inventario INTEGER NOT NULL DEFAULT 0 CHECK (es_compra_inventario IN (0,1)),
+    tasa_bcv_ref         REAL    NOT NULL DEFAULT 0 CHECK (tasa_bcv_ref >= 0),
+    notas                TEXT    NOT NULL DEFAULT ''
 );
 )SQL");
 
@@ -643,6 +788,7 @@ CREATE TABLE IF NOT EXISTS MermasFilamento (
     filamento_id      INTEGER REFERENCES InventarioFilamentos(id) ON UPDATE CASCADE ON DELETE SET NULL,
     material_nombre   TEXT    NOT NULL DEFAULT '',
     maquina_id        INTEGER REFERENCES Maquinas(id) ON UPDATE CASCADE ON DELETE SET NULL,
+    maquina_nombre    TEXT    NOT NULL DEFAULT '',
     gramos            REAL    NOT NULL CHECK (gramos > 0),
     costo_por_gramo   REAL    NOT NULL DEFAULT 0 CHECK (costo_por_gramo >= 0),
     costo_usd         REAL    NOT NULL DEFAULT 0 CHECK (costo_usd >= 0),
@@ -691,13 +837,18 @@ FROM Clientes c;
 void DatabaseManager::createIndexes() {
     execute(R"SQL(
 CREATE INDEX IF NOT EXISTS idx_filamentos_material  ON InventarioFilamentos(material);
+CREATE INDEX IF NOT EXISTS idx_filamentos_grupo     ON InventarioFilamentos(material, marca, color);
 CREATE INDEX IF NOT EXISTS idx_ordenes_cliente      ON Ordenes(cliente_id);
 CREATE INDEX IF NOT EXISTS idx_ordenes_estado       ON Ordenes(estado);
+CREATE INDEX IF NOT EXISTS idx_ordenes_maquina      ON Ordenes(maquina_id);
+CREATE INDEX IF NOT EXISTS idx_ordenes_completada   ON Ordenes(fecha_completada);
 CREATE INDEX IF NOT EXISTS idx_detalle_orden        ON DetalleOrden(orden_id);
+CREATE INDEX IF NOT EXISTS idx_detalle_filamento    ON DetalleOrden(filamento_id);
 CREATE INDEX IF NOT EXISTS idx_caja_fecha           ON MovimientosCaja(fecha);
 CREATE INDEX IF NOT EXISTS idx_caja_tipo            ON MovimientosCaja(tipo);
 CREATE INDEX IF NOT EXISTS idx_caja_orden           ON MovimientosCaja(orden_id);
-CREATE INDEX IF NOT EXISTS idx_ordenes_maquina      ON Ordenes(maquina_id);
+CREATE INDEX IF NOT EXISTS idx_caja_filamento       ON MovimientosCaja(filamento_id);
+CREATE INDEX IF NOT EXISTS idx_caja_categoria       ON MovimientosCaja(categoria);
 CREATE INDEX IF NOT EXISTS idx_mermas_fecha         ON MermasFilamento(fecha);
 CREATE INDEX IF NOT EXISTS idx_mermas_filamento     ON MermasFilamento(filamento_id);
 CREATE INDEX IF NOT EXISTS idx_mermas_maquina       ON MermasFilamento(maquina_id);
@@ -718,7 +869,8 @@ void DatabaseManager::inicializarMaquinas() {
     if (existentes == 0) {
         execute(
             "INSERT INTO Maquinas (nombre, tarifa_hora_usd) VALUES ('Máquina principal', "
-            "COALESCE((SELECT CAST(valor AS REAL) FROM Configuracion WHERE clave = 'tarifa_hora_maquina_usd'), 0.35));");
+            "COALESCE((SELECT CASE WHEN CAST(valor AS REAL) >= 0 THEN CAST(valor AS REAL) ELSE 0.35 END "
+            "FROM Configuracion WHERE clave = 'tarifa_hora_maquina_usd'), 0.35));");
         execute("UPDATE Ordenes SET maquina_id = (SELECT MIN(id) FROM Maquinas) WHERE maquina_id IS NULL;");
     }
     execute(

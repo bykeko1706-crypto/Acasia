@@ -1,5 +1,5 @@
 // =============================================================================
-//  Pixel Studio - Pestana.h  (Fase 3 - Pagina base de cada pestana)
+//  Acasia - Pestana.h  (Pagina base de cada pestana)
 //
 //  Cada pestana es una ventana hija (contenedor) que vive encima del control de
 //  pestanas. La clase base se encarga del ciclo de vida de la ventana y reenvia
@@ -33,6 +33,8 @@ public:
     virtual const wchar_t* titulo() const = 0;
     // Recarga los datos. Puede lanzar excepciones: quien la llame debe usar Ui::ejecutarSeguro.
     virtual void actualizar() {}
+    // Limpia selecciones/borradores locales y recarga (tras restaurar o vaciar la BD).
+    virtual void reiniciarEstado() { actualizar(); }
 
 protected:
     virtual void alCrear() = 0;

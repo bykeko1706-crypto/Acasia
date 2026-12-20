@@ -1,5 +1,5 @@
 // =============================================================================
-//  Pixel Studio - OrdenesTab.h  (Cotizador 3D, Trabajos y Proyectos del Taller)
+//  Acasia - OrdenesTab.h  (Cotizador 3D, Trabajos y Proyectos del Taller)
 // =============================================================================
 #pragma once
 
@@ -15,6 +15,13 @@ public:
 
     const wchar_t* titulo() const override { return L"Órdenes y Proyectos"; }
     void actualizar() override;
+    void reiniciarEstado() override {
+        filaActual_ = -1;
+        lineaEditando_ = -1;
+        sucio_ = false;
+        cargarOrden(Orden(), {});
+        actualizar();
+    }
     void abrirOrdenPorId(Id ordenId);
 
 protected:
@@ -36,15 +43,15 @@ private:
     void nueva();
     void duplicar();
     void crearClienteRapido();
-    void cargarOrden(const Orden& orden, const std::vector<DetalleOrden>& detalles);
+    void cargarOrden(const Orden& orden, const std::vector<DetalleOrden>& detalles, bool esDuplicado = false);
     void aplicarModo();
     void ajustarControlesLinea();
     void seleccionarLinea(int indice);
     void limpiarControlesLinea();
     bool construirLineaBorrador(DetalleOrden& out) const;
-    void actualizarLineaEnEdicion();
     void mostrarLineas();
     void recalcular();
+    void obtenerTasaDocumento(const Orden& o, const Configuracion& cfg, double& tasaOut, double& localOut) const;
 
     void agregarLinea();
     void quitarLinea();
@@ -84,6 +91,8 @@ private:
     HWND edMargen_ = nullptr;
     HWND lblNotas_ = nullptr;
     HWND edNotas_ = nullptr;
+    HWND lblNotasInternas_ = nullptr;
+    HWND edNotasInternas_ = nullptr;
 
     HWND lblLineas_ = nullptr;
     HWND lblPesoProyecto_ = nullptr;
@@ -103,6 +112,7 @@ private:
     HWND lblCosto_ = nullptr;
     HWND edCosto_ = nullptr;
     HWND btnAgregar_ = nullptr;
+    HWND btnCancelarLinea_ = nullptr;
     HWND btnQuitar_ = nullptr;
 
     HWND lblPrecioFinal_ = nullptr;

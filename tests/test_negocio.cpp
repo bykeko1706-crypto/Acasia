@@ -1,6 +1,6 @@
 // =============================================================================
-//  Pixel Studio - tests/test_negocio.cpp
-//  Pruebas de la logica de negocio (modelo simplificado: Cotizado/Entregado, pago de contado).
+//  Acasia - tests/test_negocio.cpp
+//  Pruebas de la logica de negocio (modelo Cotizado/Entregado, contabilidad exacta v1.3.0).
 //  Compilar y ejecutar con:  compile.bat negocio
 // =============================================================================
 #include <cmath>
@@ -63,7 +63,7 @@ int main() {
         pla.pesoInicialG = 1000; pla.pesoActualG = 1000; pla.costoPorGramo = 0.02;
         pla.precioVentaGramo = -1;  // automatico
         inv.crearFilamento(pla, true);
-        verificar(pla.id > 0 && casi(pla.precioVentaGramo, 0.032, 0.00005), "Bobina creada con precio de venta = costo + 60%");
+        verificar(pla.id > 0 && casi(pla.precioVentaGramo, 0.02, 0.00005), "Bobina creada con precio_venta_gramo = costo_por_gramo (sin sobreprecio oculto)");
         verificar(casi(caja.resumenMes("").egresosUsd, 20.0), "Comprar la bobina registra un egreso de 20 USD en caja");
         Filamento petg;
         petg.material = "PETG"; petg.color = "Azul"; petg.pesoInicialG = 1000; petg.pesoActualG = 1000;
@@ -78,10 +78,10 @@ int main() {
         det.push_back(ordenes.crearLineaFilamento(pla.id, "Soporte", 100, 10));
         det.push_back(OrdenService::crearLineaServicio("Pintura", 5.0, 1));
         Cotizacion q = OrdenService::calcularCotizacion(2.0, 0.50, 50.0, det);
-        // material 110 g * 0.032 = 3.52 ; maquina 1.00 ; extras 5.00 ; total 9.52 ; precio 14.28
-        verificar(casi(q.costoMaterialUsd, 3.52) && casi(q.costoMaquinaUsd, 1.0) && casi(q.costoExtrasUsd, 5.0),
+        // material 110 g * 0.02 = 2.20 ; maquina 1.00 ; extras 5.00 ; total 8.20 ; precio 12.30
+        verificar(casi(q.costoMaterialUsd, 2.20) && casi(q.costoMaquinaUsd, 1.0) && casi(q.costoExtrasUsd, 5.0),
                   "Cotizacion: material, maquina y extras");
-        verificar(casi(q.costoTotalUsd, 9.52) && casi(q.precioSugeridoUsd, 14.28), "Cotizacion: total y precio con margen 50%");
+        verificar(casi(q.costoTotalUsd, 8.20) && casi(q.precioSugeridoUsd, 12.30), "Cotizacion: total y precio con margen 50%");
 
         // ---- Precio por unidad manual en linea de filamento ----
         std::vector<DetalleOrden> detManual;
@@ -111,7 +111,7 @@ int main() {
         auto o2 = ordenes.obtener(o.id);
         verificar(o2 && o2->estado == EstadoOrden::Entregado && o2->inventarioDescontado, "Orden pasa a Entregado");
         verificar(casi(inv.obtenerFilamento(pla.id)->pesoActualG, 890.0), "Entregar descuenta 110 g de la bobina");
-        verificar(casi(caja.resumenMes("").ingresosUsd, 14.28), "Entregar registra el ingreso (14.28) en caja");
+        verificar(casi(caja.resumenMes("").ingresosUsd, 12.30), "Entregar registra el ingreso (12.30) en caja");
         ordenes.entregarOrden(o.id);  // segunda vez: no hace nada
         verificar(casi(inv.obtenerFilamento(pla.id)->pesoActualG, 890.0), "Entregar dos veces no duplica el descuento (sigue en 890 g)");
         {
@@ -144,7 +144,7 @@ int main() {
         p.estado = EstadoOrden::Entregado;
         ordenes.crearOrden(p, det2);
         verificar(casi(inv.obtenerFilamento(pla.id)->pesoActualG, 840.0), "Crear directamente como Entregado descuenta 50 g");
-        verificar(casi(caja.resumenMes("").ingresosUsd, 34.28), "Se cobra el precio final manual (20) en caja");
+        verificar(casi(caja.resumenMes("").ingresosUsd, 32.30), "Se cobra el precio final manual (20) en caja");
 
         // ---- Stock insuficiente ----
         std::vector<DetalleOrden> det3;
@@ -180,8 +180,8 @@ int main() {
             ordenes.eliminar(cotProt.id);
         }
         ResumenCliente rc = clientes.resumen(cli.id);
-        verificar(rc.numOrdenes == 2 && rc.numEntregadas == 2 && casi(rc.totalCompradoUsd, 34.28),
-                  "Resumen del cliente: 2 ordenes, 34.28 USD comprados");
+        verificar(rc.numOrdenes == 2 && rc.numEntregadas == 2 && casi(rc.totalCompradoUsd, 32.30),
+                  "Resumen del cliente: 2 ordenes, 32.30 USD comprados");
 
         // ---- Criticos ----
         inv.ajustarPesoFilamento(petg.id, 100);
@@ -191,15 +191,15 @@ int main() {
         caja.registrarEgreso("Electricidad", "Recibo", 12.5, Moneda::USD);
         caja.registrarIngreso("Venta directa", "Mostrador", 400.0, Moneda::Local);
         ResumenCaja r = caja.resumenMes("");
-        verificar(casi(r.egresosUsd, 32.5) && casi(r.ingresosUsd, 44.28), "Caja: ingresos 44.28 y egresos 32.50 (400 Bs = 10 USD)");
-        verificar(casi(r.gananciaNetaUsd, 11.78), "Caja: ganancia neta 11.78");
+        verificar(casi(r.egresosUsd, 32.5) && casi(r.ingresosUsd, 42.30), "Caja: ingresos 42.30 y egresos 32.50 (400 Bs = 10 USD)");
+        verificar(casi(r.gananciaNetaUsd, 9.80), "Caja: ganancia neta 9.80");
         verificar(lanzaNegocio([&] { caja.registrarEgreso("x", "y", 0, Moneda::USD); }), "Caja: rechaza monto 0");
         auto movs = caja.listar("", "", "", "");
         long idOrden = 0;
         for (const auto& m : movs) if (m.ordenId > 0) idOrden = m.id;
         verificar(idOrden > 0, "Caja: movimiento de orden registrado");
-        caja.eliminar(idOrden);
-        verificar(!caja.obtener(idOrden).has_value(), "Caja: permite eliminar cualquier movimiento (incluyendo orden entregada)");
+        verificar(lanzaNegocio([&] { caja.eliminar(idOrden); }) && caja.obtener(idOrden).has_value(),
+                  "Caja: bloquea eliminar movimientos ligados a ordenes entregadas");
 
         // ---- Compra de divisas (USDT Binance y USD Fisico) ----
         caja.registrarIngreso("Venta directa", "Bs para convertir", 4000.0, Moneda::Local);  // 4000 Bs = 100 USD a tasa 40
@@ -534,6 +534,176 @@ int main() {
         auto cliLeido = clientes.obtener(cliLogo.id);
         verificar(cliLeido && cliLeido->logoRuta == "assets/logos/cliente_test.jpg",
                   "Logos: Cliente persiste logoRuta");
+
+        // =====================================================================
+        // ---- Regresiones v1.3.0 ----
+        // =====================================================================
+
+        // 1) Util::leerNumero (LatAm + US + invalidos)
+        double num = 0.0;
+        verificar(Util::leerNumero("1.234,56", num) && casi(num, 1234.56, 0.001), "Util: leerNumero LatAm 1.234,56");
+        verificar(Util::leerNumero("1,234.56", num) && casi(num, 1234.56, 0.001), "Util: leerNumero US 1,234.56");
+        verificar(!Util::leerNumero("1,2,3", num) && !Util::leerNumero("1.23,45", num),
+                  "Util: leerNumero rechaza separadores mal agrupados (1,2,3 / 1.23,45)");
+
+        // 2) Util::leerTiempoHoras (acentuado y formatos invalidos)
+        double tReg = 0.0;
+        verificar(Util::leerTiempoHoras("1 día 2 horas", tReg) && casi(tReg, 26.0),
+                  "Util: leerTiempoHoras soporta '1 día 2 horas' = 26 h");
+        verificar(!Util::leerTiempoHoras("3h 30", tReg) && !Util::leerTiempoHoras("::", tReg) &&
+                      !Util::leerTiempoHoras("1:2:3:4", tReg),
+                  "Util: leerTiempoHoras rechaza '3h 30', '::' y '1:2:3:4'");
+
+        // 3) Util::fechaValida estricto
+        verificar(Util::fechaValida(db, "2026-02-28") &&
+                      !Util::fechaValida(db, "2026-02-31") &&
+                      !Util::fechaValida(db, "2026-1-5"),
+                  "Util: fechaValida acepta 2026-02-28 y rechaza 2026-02-31 / 2026-1-5");
+
+        // 4) Util::claveMaterialNormalizada con tildes y eñe
+        verificar(Util::claveMaterialNormalizada("Árbol Ñoño") == Util::claveMaterialNormalizada("árbol ñoño"),
+                  "Util: claveMaterialNormalizada pliega mayusculas UTF-8 con tildes y Ñ");
+
+        // 5) Util::formatoCsv y Util::celdaCsv (anti-formula injection)
+        verificar(Util::formatoCsv(12.5, 2) == "12,50", "Util: formatoCsv usa coma decimal (12,50)");
+        verificar(Util::celdaCsv("=SUM(A1)") == "'=SUM(A1)" &&
+                      Util::celdaCsv("+1") == "'+1" &&
+                      Util::celdaCsv("-1") == "'-1" &&
+                      Util::celdaCsv("@cmd") == "'@cmd" &&
+                      Util::celdaCsv("a;\"b\"") == "\"a;\"\"b\"\"\"",
+                  "Util: celdaCsv neutraliza formulas y escapa punto y coma/comillas");
+
+        // 6) InventarioService::actualizarFilamento rechaza pesos negativos
+        {
+            Filamento fNeg = *inv.obtenerFilamento(abs.id);
+            fNeg.pesoActualG = -5.0;
+            verificar(lanzaNegocio([&] { inv.actualizarFilamento(fNeg); }),
+                      "Inventario: actualizarFilamento rechaza pesoActualG negativo");
+            fNeg = *inv.obtenerFilamento(abs.id);
+            fNeg.pesoInicialG = -10.0;
+            verificar(lanzaNegocio([&] { inv.actualizarFilamento(fNeg); }),
+                      "Inventario: actualizarFilamento rechaza pesoInicialG negativo");
+        }
+
+        // 7) Eliminar bobina comprada en caja NO duplica el gasto en costoTallerUsd
+        {
+            Filamento tmp;
+            tmp.material = "TPU"; tmp.marca = "Sunlu"; tmp.color = "Rojo";
+            tmp.pesoInicialG = 500.0; tmp.pesoActualG = 500.0; tmp.costoPorGramo = 0.04;
+            inv.crearFilamento(tmp, true); // egreso de $20 con es_compra_inventario = 1
+            const ResumenCaja antesDel = caja.resumenMes("");
+            inv.eliminarFilamento(tmp.id);
+            const ResumenCaja despuesDel = caja.resumenMes("");
+            verificar(casi(despuesDel.costoTallerUsd, antesDel.costoTallerUsd) &&
+                          casi(despuesDel.egresosUsd, antesDel.egresosUsd),
+                      "Contabilidad: eliminar bobina comprada no duplica gasto en costoTallerUsd");
+        }
+
+        // 8) Billeteras de divisas (USDT / USD Fisico) y snapshot tasaBcvRef
+        {
+            Configuracion cFx = cfg.cargar();
+            cFx.tasaCambio = 40.0;
+            cfg.guardar(cFx);
+            caja.registrarIngreso("Venta directa", "Fondo Bs FX", 4000.0, Moneda::Local);
+            Id idCu = caja.registrarCompraDivisa("USDT (Binance)", 10.0, 50.0);    // 500 Bs -> 12.50 BCV vs 10 = diff 2.50
+            Id idCf = caja.registrarCompraDivisa("USD en Físico", 5.0, 48.0);     // 240 Bs -> 6.00 BCV vs 5 = diff 1.00
+            const ResumenCaja rFx1 = caja.resumenMes("");
+            const double bsAntesGastoUsdt = rFx1.bsDisponibles;
+            const double usdtAntes = rFx1.usdtCompradosUsd;
+            const double fisAntes = rFx1.fisicoCompradosUsd;
+
+            Id idEgUsdt = caja.registrarEgreso("Repuestos", "Boquilla Binance", 4.0, Moneda::USD, "", "", MonedaPago::USDT);
+            Id idEgFis = caja.registrarEgreso("Herramientas", "Pinzas efectivo", 2.0, Moneda::USD, "", "", MonedaPago::UsdFisico);
+            const ResumenCaja rFx2 = caja.resumenMes("");
+            verificar(casi(rFx2.usdtCompradosUsd, usdtAntes - 4.0) &&
+                          casi(rFx2.fisicoCompradosUsd, fisAntes - 2.0) &&
+                          casi(rFx2.bsDisponibles, bsAntesGastoUsdt),
+                      "Billeteras FX: egresos en USDT/USD Fisico descuentan de su billetera sin tocar Bs");
+
+            // Cambiar tasa BCV despues de la compra NO debe alterar el diferencial historico
+            const double diffAntes = rFx2.diferencialCambiarioUsd;
+            cFx.tasaCambio = 80.0;
+            cfg.guardar(cFx);
+            const ResumenCaja rFx3 = caja.resumenMes("");
+            verificar(casi(rFx3.diferencialCambiarioUsd, diffAntes),
+                      "Billeteras FX: cambiar tasa BCV preserva diferencial cambiario via tasa_bcv_ref");
+
+            caja.eliminar(idEgUsdt);
+            caja.eliminar(idEgFis);
+            caja.eliminar(idCu);
+            caja.eliminar(idCf);
+            cFx.tasaCambio = 40.0;
+            cfg.guardar(cFx);
+        }
+
+        // 9) Editar orden entregada tras eliminar su bobina y desactivar su cliente (sin cambiar demanda de filamento)
+        //    + obtenerCobroOrden devuelve tasa historica
+        {
+            Cliente cliHist;
+            cliHist.nombre = "Cliente Temporal Hist";
+            clientes.crear(cliHist);
+
+            Filamento fHist;
+            fHist.material = "ASA"; fHist.marca = "Poly"; fHist.color = "Blanco";
+            fHist.pesoInicialG = 100.0; fHist.pesoActualG = 100.0; fHist.costoPorGramo = 0.05;
+            inv.crearFilamento(fHist, false);
+
+            Configuracion cH = cfg.cargar();
+            cH.tasaCambio = 42.5;
+            cfg.guardar(cH);
+
+            Orden oH;
+            oH.clienteId = cliHist.id;
+            oH.descripcion = "Orden Historica";
+            oH.estado = EstadoOrden::Entregado;
+            oH.precioFinalUsd = 15.0;
+            oH.notasInternas = "nota privada inicial";
+            std::vector<DetalleOrden> detH;
+            detH.push_back(ordenes.crearLineaFilamento(fHist.id, "Soporte ASA", 25.0));
+            ordenes.crearOrden(oH, detH);
+
+            auto cobroH = ordenes.obtenerCobroOrden(oH.id);
+            verificar(cobroH.has_value() && casi(cobroH->tasaCambio, 42.5, 0.001),
+                      "Ordenes: obtenerCobroOrden devuelve la tasa historica al entregar (42.5)");
+
+            // Cambiar tasa, eliminar bobina y desactivar cliente
+            cH.tasaCambio = 55.0;
+            cfg.guardar(cH);
+            inv.eliminarFilamento(fHist.id);
+            clientes.cambiarActivo(cliHist.id, false);
+
+            Orden oHEd = *ordenes.obtener(oH.id);
+            std::vector<DetalleOrden> detHEd = ordenes.obtenerDetalles(oH.id);
+            oHEd.notasInternas = "nota privada editada";
+            ordenes.actualizarOrden(oHEd, detHEd);
+
+            auto oHPost = ordenes.obtener(oH.id);
+            verificar(oHPost.has_value() && oHPost->inventarioDescontado &&
+                          oHPost->notasInternas == "nota privada editada",
+                      "Ordenes: editar orden entregada con bobina borrada y cliente inactivo conserva inventario y actualiza notasInternas");
+        }
+
+        // 10) MaquinaService::eliminar se bloquea si tiene mermas registradas
+        {
+            Maquina mqMerma;
+            mqMerma.nombre = "Ender Merma Test";
+            mqMerma.tarifaHoraUsd = 0.30;
+            maquinas.crear(mqMerma);
+
+            MermaFilamento mMq;
+            mMq.filamentoId = abs.id;
+            mMq.maquinaId = mqMerma.id;
+            mMq.gramos = 5.0;
+            mMq.motivo = "Prueba bloqueo maquina";
+            inv.registrarMerma(mMq);
+
+            verificar(lanzaNegocio([&] { maquinas.eliminar(mqMerma.id); }),
+                      "Maquinas: no se elimina una maquina con mermas registradas");
+            inv.eliminarMerma(mMq.id, true);
+            maquinas.eliminar(mqMerma.id);
+            verificar(!maquinas.obtener(mqMerma.id).has_value(),
+                      "Maquinas: una vez eliminada la merma, si se permite eliminar la maquina");
+        }
     } catch (const std::exception& e) {
         std::cout << "[FALLO] Excepcion: " << e.what() << "\n";
         ++fallos;

@@ -9,9 +9,7 @@ namespace SplashScreen {
 
 // Muestra la pantalla animada de bienvenida de Acasia durante `duracionMs` (por defecto 3000 ms).
 // Permite saltar con clic o tecla Esc / Enter / Espacio.
-void mostrar(HINSTANCE instancia, int duracionMs = 3000);
-
-// Auxiliar para pruebas visuales: renderiza un fotograma exacto (en segundos) a un BMP 32-bit en disco.
-bool capturarFotogramaPrueba(HINSTANCE instancia, const wchar_t* rutaBmp, int ancho, int alto, double tiempoSeg);
+// Devuelve false si se recibio WM_QUIT durante el splash.
+bool mostrar(HINSTANCE instancia, int duracionMs = 3000);
 
 }  // namespace SplashScreen

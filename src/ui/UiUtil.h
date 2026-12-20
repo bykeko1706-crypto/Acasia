@@ -45,7 +45,9 @@ namespace Color {
 
 // ---- Pantalla ------------------------------------------------------------------
 void inicializar();                          // lee el DPI del sistema (llamar al inicio)
+void finalizar();                            // libera fuentes, brochas, caches y GDI+
 void aplicarTemaOscuroVentana(HWND hwnd);    // activa barra de titulo oscura en Windows 10/11
+std::string etiquetaTasaRef(const std::string& simbolo);
 std::wstring carpetaBaseProyecto();
 std::wstring carpetaExportaciones();         // devuelve (y crea) la carpeta exports del proyecto
 std::wstring carpetaLogos();                 // devuelve (y crea) la carpeta assets\logos del proyecto
@@ -80,10 +82,11 @@ void ponerMultilinea(HWND control, const std::string& utf8);
 HWND crearControl(const wchar_t* clase, const wchar_t* texto, DWORD estilo, DWORD estiloEx, HWND padre, int id);
 HWND etiqueta(HWND padre, const std::string& texto, Fuente tipo = Fuente::Normal, bool enTarjeta = true);
 HWND campoTexto(HWND padre, int id, bool multilinea = false);
-HWND boton(HWND padre, int id, const wchar_t* texto, EstiloBoton estilo = EstiloBoton::Secundario);
-HWND botonPrimario(HWND padre, int id, const wchar_t* texto);
-HWND botonExito(HWND padre, int id, const wchar_t* texto);
-HWND botonPeligro(HWND padre, int id, const wchar_t* texto);
+HWND boton(HWND padre, int id, const wchar_t* texto, EstiloBoton estilo = EstiloBoton::Secundario,
+           bool enTarjeta = true);
+HWND botonPrimario(HWND padre, int id, const wchar_t* texto, bool enTarjeta = true);
+HWND botonExito(HWND padre, int id, const wchar_t* texto, bool enTarjeta = true);
+HWND botonPeligro(HWND padre, int id, const wchar_t* texto, bool enTarjeta = true);
 HWND casilla(HWND padre, int id, const wchar_t* texto, bool enTarjeta = true);
 void mover(HWND control, int x, int y, int ancho, int alto);
 bool esEtiquetaEnTarjeta(HWND control);

@@ -1,15 +1,15 @@
 // =============================================================================
-//  Pixel Studio - InventarioTab.cpp  (Gestión de Bobinas y Calculadora de Costos)
+//  Acasia - InventarioTab.cpp  (Gestión de Bobinas y Calculadora de Costos)
 // =============================================================================
 #include "InventarioTab.h"
 
 #include <shellapi.h>
 
 #include <algorithm>
-#include <cstdio>
 #include <string>
 #include <vector>
 
+#include "ReporteExport.h"
 #include "UiUtil.h"
 #include "Util.h"
 
@@ -101,7 +101,7 @@ void InventarioTab::alCrear() {
     edNotas_ = Ui::campoTexto(hwnd_, ID_F_NOTAS);
     Ui::pista(edNotas_, "Ej. 210°C / Cama 60°C, proveedor local...");
 
-    chkCompraCaja_ = Ui::casilla(hwnd_, ID_F_COMPRA, L"Registrar la compra de esta bobina como salida (gasto) en Caja");
+    chkCompraCaja_ = Ui::casilla(hwnd_, ID_F_COMPRA, L"Registrar compra como gasto en Caja");
 
     btnNuevoF_ = Ui::boton(hwnd_, ID_F_NUEVO, L"Nueva bobina");
     btnGuardarF_ = Ui::botonPrimario(hwnd_, ID_F_GUARDAR, L"Guardar bobina");
@@ -265,14 +265,22 @@ LRESULT InventarioTab::alNotificar(NMHDR* aviso) {
                 cd->clrText = Ui::Color::TextoPrincipal;
                 if (fila < filamentos_.size()) {
                     const Filamento& f = filamentos_[fila];
-                    if (!f.activo) {
-                        cd->clrText = Ui::Color::TextoSecundario;
-                    } else if (f.estaAgotado()) {
-                        cd->clrText = Ui::Color::PeligroHover;
-                        cd->clrTextBk = Ui::Color::PeligroFondo;
-                    } else if (f.estaCritico()) {
-                        cd->clrText = Ui::Color::Alerta;
-                        cd->clrTextBk = Ui::Color::AlertaFondo;
+                    const std::string k = Util::claveMaterialNormalizada(f.material) + "\n" +
+                                          Util::claveMaterialNormalizada(f.marca) + "\n" +
+                                          Util::claveMaterialNormalizada(f.color);
+                    const bool seleccionado = (cd->nmcd.uItemState & CDIS_SELECTED) != 0;
+                    if (!seleccionado) {
+                        if (!f.activo) {
+                            cd->clrText = Ui::Color::TextoSecundario;
+                        } else if (materialesAgotados_.count(k) > 0) {
+                            cd->clrText = Ui::Color::PeligroHover;
+                            cd->clrTextBk = Ui::Color::PeligroFondo;
+                        } else if (materialesCriticos_.count(k) > 0) {
+                            cd->clrText = Ui::Color::Alerta;
+                            cd->clrTextBk = Ui::Color::AlertaFondo;
+                        } else if (f.estaAgotado()) {
+                            cd->clrText = Ui::Color::TextoSecundario;
+                        }
                     }
                 }
                 return CDRF_NEWFONT;
@@ -295,6 +303,17 @@ void InventarioTab::recargarFilamentos() {
     double totalGramos = 0.0;
     double totalValorUsd = 0.0;
 
+    const std::vector<Filamento> criticos = srv_.inventario.listarCriticos();
+    materialesCriticos_.clear();
+    materialesAgotados_.clear();
+    for (const Filamento& m : criticos) {
+        const std::string k = Util::claveMaterialNormalizada(m.material) + "\n" +
+                              Util::claveMaterialNormalizada(m.marca) + "\n" +
+                              Util::claveMaterialNormalizada(m.color);
+        if (m.estaAgotado()) materialesAgotados_.insert(k);
+        else materialesCriticos_.insert(k);
+    }
+
     cargando_ = true;
     try {
         filamentos_ = srv_.inventario.listarFilamentos(filtro, !verInactivas, soloCriticas);
@@ -306,7 +325,21 @@ void InventarioTab::recargarFilamentos() {
                 totalGramos += f.pesoActualG;
                 totalValorUsd += f.valorRestanteUsd();
             }
-            std::string estadoNotas = f.activo ? f.estadoStock() : std::string("Inactiva");
+            const std::string k = Util::claveMaterialNormalizada(f.material) + "\n" +
+                                  Util::claveMaterialNormalizada(f.marca) + "\n" +
+                                  Util::claveMaterialNormalizada(f.color);
+            std::string estadoNotas;
+            if (!f.activo) {
+                estadoNotas = "Inactiva";
+            } else if (materialesAgotados_.count(k) > 0) {
+                estadoNotas = "Material agotado";
+            } else if (materialesCriticos_.count(k) > 0) {
+                estadoNotas = f.estaAgotado() ? "Vacía (mat. crítico)" : "Material crítico";
+            } else if (f.estaAgotado()) {
+                estadoNotas = "Vacía (hay stock)";
+            } else {
+                estadoNotas = "OK";
+            }
             if (!f.notas.empty()) estadoNotas += " — " + f.notas;
 
             Ui::listaAgregar(listaFil_,
@@ -325,7 +358,7 @@ void InventarioTab::recargarFilamentos() {
     }
     cargando_ = false;
 
-    const int criticas = srv_.inventario.contarCriticos();
+    const int criticas = static_cast<int>(criticos.size());
     const std::string resumenTxt = "Bobinas: " + std::to_string(filamentos_.size()) +
                                    "   |   Disponible: " + Util::formato(totalGramos / 1000.0, 2) + " kg" +
                                    "   |   Valor Stock: " + Ui::usd(totalValorUsd) +
@@ -501,47 +534,8 @@ void InventarioTab::exportarInventarioCsv() {
     Ui::ejecutarSeguro(hwnd_, [this] {
         const std::vector<Filamento> todas = srv_.inventario.listarFilamentos("", false, false);
         const std::wstring ruta = Ui::carpetaExportaciones() + L"\\Reporte_Inventario_Filamentos.csv";
-
-        FILE* f = _wfopen(ruta.c_str(), L"wb");
-        if (!f) throw NegocioException("No se pudo crear el archivo CSV en la carpeta exports.");
-
-        const unsigned char bom[3] = {0xEF, 0xBB, 0xBF};
-        std::fwrite(bom, 1, 3, f);
-
-        std::string contenido = "sep=;\r\n";
-        contenido += "ID;Material;Marca;Color;Peso Inicial (g);Peso Disponible (g);% Restante;Costo/g USD;Valor Stock USD;Estado;Notas\r\n";
-
-        double totalDispActG = 0.0;
-        double totalValorActUsd = 0.0;
-        int bobinasActivas = 0;
-
-        for (const Filamento& sp : todas) {
-            const std::string estado = sp.activo ? sp.estadoStock() : std::string("Inactiva");
-            if (sp.activo) {
-                ++bobinasActivas;
-                totalDispActG += sp.pesoActualG;
-                totalValorActUsd += sp.valorRestanteUsd();
-            }
-            contenido += std::to_string(sp.id) + ";" +
-                         Util::celdaCsv(sp.material) + ";" +
-                         Util::celdaCsv(sp.marca) + ";" +
-                         Util::celdaCsv(sp.color) + ";" +
-                         Util::formato(sp.pesoInicialG, 1) + ";" +
-                         Util::formato(sp.pesoActualG, 1) + ";" +
-                         Util::formato(sp.porcentajeRestante(), 1) + "%;" +
-                         Util::formato(sp.costoPorGramo, 4) + ";" +
-                         Util::formato(sp.valorRestanteUsd(), 2) + ";" +
-                         Util::celdaCsv(estado) + ";" +
-                         Util::celdaCsv(sp.notas) + "\r\n";
-        }
-
-        contenido += "\r\n";
-        contenido += ";TOTAL STOCK ACTIVO (" + std::to_string(bobinasActivas) + " bobinas);;;;" +
-                     Util::formato(totalDispActG, 1) + " g;;;" +
-                     Util::formato(totalValorActUsd, 2) + ";USD;\r\n";
-
-        std::fwrite(contenido.data(), 1, contenido.size(), f);
-        std::fclose(f);
+        const std::string contenido = ReporteExport::generarInventarioCsv(todas);
+        ReporteExport::escribirArchivoUtf8(ruta, contenido, true);
 
         HINSTANCE res = ShellExecuteW(hwnd_, L"open", ruta.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         if (reinterpret_cast<INT_PTR>(res) <= 32) {

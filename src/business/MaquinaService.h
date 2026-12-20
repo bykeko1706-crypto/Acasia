@@ -1,5 +1,5 @@
 // =============================================================================
-//  KRONOS - MaquinaService.h  (Registro de maquinas del taller)
+//  Acasia - MaquinaService.h  (Registro de maquinas del taller)
 //
 //  Cada maquina tiene su propia tarifa por hora. Las ordenes se asignan a una
 //  maquina y de ahi salen sus horas de uso y el dinero que ha generado.
@@ -23,9 +23,10 @@ public:
     std::vector<Maquina> listar(bool soloActivas = true);
 
     void cambiarActivo(Id id, bool activo);
-    // Solo se elimina si no tiene ordenes; si las tiene, hay que desactivarla (se conserva su historial).
+    // Solo se elimina si no tiene ordenes ni mermas; si las tiene, hay que desactivarla (se conserva su historial).
     void eliminar(Id id);
     int contarOrdenes(Id id);
+    int contarMermas(Id id);
 
     // Estadisticas de uso: horas, ordenes entregadas, dinero generado, costo y cola pendiente.
     std::vector<ResumenMaquina> resumenes(bool incluirInactivas = true);

@@ -579,7 +579,7 @@ struct MotorSplash {
             SetTextColor(dcMem, lerpColor(RGB(kBgR, kBgG, kBgB), Ui::Color::TextoSecundario, uTxt));
             const int ySub = yTitulo + static_cast<int>(std::lround(56.0 * escala));
             RECT rcSub = {xBloque, ySub, xBloque + wBloque, ySub + static_cast<int>(std::lround(24.0 * escala))};
-            DrawTextW(dcMem, L"Gestión Operativa 3D", -1, &rcSub, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextW(dcMem, L"Gestión Operativa y Contable 3D", -1, &rcSub, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
             SelectObject(dcMem, oldFn);
         }
@@ -714,15 +714,15 @@ void calcularDimensiones(int& ancho, int& alto, int& posX, int& posY) {
 
 namespace SplashScreen {
 
-void mostrar(HINSTANCE instancia, int duracionMs) {
-    if (duracionMs <= 0) return;
+bool mostrar(HINSTANCE instancia, int duracionMs) {
+    if (duracionMs <= 0) return true;
 
     MotorSplash motor;
-    if (!motor.cargarMascara(instancia)) return;
+    if (!motor.cargarMascara(instancia)) return true;
 
     int w = 0, h = 0, x = 0, y = 0;
     calcularDimensiones(w, h, x, y);
-    if (!motor.inicializarSuperficie(w, h)) return;
+    if (!motor.inicializarSuperficie(w, h)) return true;
 
     WNDCLASSEXW wc = {};
     wc.cbSize = sizeof(wc);
@@ -732,7 +732,7 @@ void mostrar(HINSTANCE instancia, int duracionMs) {
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
     wc.hbrBackground = nullptr;
     wc.lpszClassName = kClaseSplash;
-    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return;
+    if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return true;
 
     EstadoVentanaSplash estado;
     estado.motor = &motor;
@@ -744,7 +744,7 @@ void mostrar(HINSTANCE instancia, int duracionMs) {
                                 WS_POPUP, x, y, w, h, nullptr, nullptr, instancia, &estado);
     if (!hwnd) {
         UnregisterClassW(kClaseSplash, instancia);
-        return;
+        return true;
     }
 
     const bool dwmRedondo = aplicarEsquinasRedondeadas(hwnd, w, h);
@@ -756,49 +756,23 @@ void mostrar(HINSTANCE instancia, int duracionMs) {
     UpdateWindow(hwnd);
     SetTimer(hwnd, 1, 16, nullptr);
 
+    bool continuar = true;
     MSG msg;
-    while (!estado.cerrado && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+    while (!estado.cerrado) {
+        const BOOL gm = GetMessageW(&msg, nullptr, 0, 0);
+        if (gm == 0) {
+            continuar = false;
+            PostQuitMessage(static_cast<int>(msg.wParam));
+            if (IsWindow(hwnd)) DestroyWindow(hwnd);
+            break;
+        }
+        if (gm < 0) break;
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
 
     UnregisterClassW(kClaseSplash, instancia);
-}
-
-bool capturarFotogramaPrueba(HINSTANCE instancia, const wchar_t* rutaBmp, int ancho, int alto, double tiempoSeg) {
-    if (!rutaBmp || ancho <= 0 || alto <= 0) return false;
-    Ui::inicializar();
-
-    MotorSplash motor;
-    if (!motor.cargarMascara(instancia)) return false;
-    if (!motor.inicializarSuperficie(ancho, alto)) return false;
-
-    motor.renderizar(std::max(0.0, tiempoSeg), 3.0);
-
-    HANDLE hf = CreateFileW(rutaBmp, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (hf == INVALID_HANDLE_VALUE) return false;
-
-    const DWORD imgSize = static_cast<DWORD>(ancho) * static_cast<DWORD>(alto) * 4u;
-    BITMAPFILEHEADER bfh = {};
-    bfh.bfType = 0x4D42;  // 'BM'
-    bfh.bfOffBits = sizeof(BITMAPFILEHEADER) + sizeof(BITMAPINFOHEADER);
-    bfh.bfSize = bfh.bfOffBits + imgSize;
-
-    BITMAPINFOHEADER bih = {};
-    bih.biSize = sizeof(BITMAPINFOHEADER);
-    bih.biWidth = ancho;
-    bih.biHeight = -alto;  // top-down BGRA 32-bit
-    bih.biPlanes = 1;
-    bih.biBitCount = 32;
-    bih.biCompression = BI_RGB;
-    bih.biSizeImage = imgSize;
-
-    DWORD escrito = 0;
-    const bool ok = WriteFile(hf, &bfh, sizeof(bfh), &escrito, nullptr) &&
-                    WriteFile(hf, &bih, sizeof(bih), &escrito, nullptr) &&
-                    WriteFile(hf, motor.bits, imgSize, &escrito, nullptr);
-    CloseHandle(hf);
-    return ok;
+    return continuar;
 }
 
 }  // namespace SplashScreen

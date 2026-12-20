@@ -1,5 +1,5 @@
 // =============================================================================
-//  KRONOS - MaquinaService.cpp  (Registro de maquinas del taller)
+//  Acasia - MaquinaService.cpp  (Registro de maquinas del taller)
 // =============================================================================
 #include "MaquinaService.h"
 
@@ -58,7 +58,9 @@ void MaquinaService::validar(Maquina& m, Id idActual) {
     m.modelo = Util::recortar(m.modelo);
     m.notas = Util::recortar(m.notas);
     if (m.nombre.empty()) throw NegocioException("Indica el nombre de la máquina (ej. Bambu P1S #1).");
-    if (m.tarifaHoraUsd < 0) throw NegocioException("La tarifa por hora no puede ser negativa.");
+    if (!Util::esFinito(m.tarifaHoraUsd) || m.tarifaHoraUsd < 0) {
+        throw NegocioException("La tarifa por hora no puede ser negativa.");
+    }
     m.tarifaHoraUsd = Util::redondear(m.tarifaHoraUsd, 4);
 
     Statement st = db_.prepare("SELECT COUNT(*) FROM Maquinas WHERE nombre = ?1 COLLATE NOCASE AND id <> ?2;");
@@ -120,6 +122,12 @@ int MaquinaService::contarOrdenes(Id id) {
     return st.step() ? st.columnInt(0) : 0;
 }
 
+int MaquinaService::contarMermas(Id id) {
+    Statement st = db_.prepare("SELECT COUNT(*) FROM MermasFilamento WHERE maquina_id = ?1;");
+    st.bindInt64(1, id);
+    return st.step() ? st.columnInt(0) : 0;
+}
+
 void MaquinaService::eliminar(Id id) {
     if (!obtener(id)) throw NegocioException("La máquina no existe.");
     const int n = contarOrdenes(id);
@@ -127,6 +135,12 @@ void MaquinaService::eliminar(Id id) {
         throw NegocioException("Esta máquina tiene " + std::to_string(n) +
                                " orden(es) en su historial y no se puede eliminar.\n"
                                "Desactívala para retirarla: se conservan sus horas y ventas.");
+    }
+    const int nm = contarMermas(id);
+    if (nm > 0) {
+        throw NegocioException("Esta máquina tiene " + std::to_string(nm) +
+                               " merma(s) registrada(s) en su historial y no se puede eliminar.\n"
+                               "Desactívala para conservar la trazabilidad de pérdidas.");
     }
     Statement st = db_.prepare("DELETE FROM Maquinas WHERE id = ?1;");
     st.bindInt64(1, id);

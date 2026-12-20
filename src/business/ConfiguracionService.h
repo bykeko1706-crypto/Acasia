@@ -1,5 +1,5 @@
 // =============================================================================
-//  Pixel Studio - ConfiguracionService.h  (Fase 2)
+//  Acasia - ConfiguracionService.h
 //  Lee y guarda la configuracion del taller (tasa de cambio, margen, tarifa...).
 //  Los contadores de numeracion de facturas NO se tocan desde aqui.
 // =============================================================================

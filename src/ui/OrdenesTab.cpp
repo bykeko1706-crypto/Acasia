@@ -6,12 +6,12 @@
 #include <shellapi.h>
 
 #include <algorithm>
-#include <cstdio>
 #include <cstring>
 #include <map>
 #include <string>
 #include <vector>
 
+#include "ReporteExport.h"
 #include "UiUtil.h"
 #include "Util.h"
 
@@ -29,6 +29,7 @@ enum : int {
     ID_TARIFA,
     ID_MARGEN,
     ID_NOTAS,
+    ID_NOTAS_INTERNAS,
     ID_LISTA_LINEAS,
     ID_TIPO,
     ID_ITEM,
@@ -38,6 +39,7 @@ enum : int {
     ID_CANTIDAD,
     ID_COSTO,
     ID_AGREGAR,
+    ID_CANCELAR_LINEA,
     ID_QUITAR,
     ID_PRECIO_FINAL,
     ID_CHK_PESO_FACTURA,
@@ -54,6 +56,7 @@ bool vacio(HWND campo) { return Util::vacio(Ui::textoDe(campo)); }
 
 // ---- Dialogo modal de creacion rapida de cliente ------------------------------
 struct EstadoDialogoCliente {
+    HWND padre = nullptr;
     Servicios* srv = nullptr;
     Id idCreado = 0;
     bool cerrado = false;
@@ -151,20 +154,30 @@ LRESULT CALLBACK procDialogoCliente(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         st->idCreado = st->srv->clientes.crear(c);
                     })) {
                     st->cerrado = true;
+                    if (st->padre) EnableWindow(st->padre, TRUE);
                     DestroyWindow(h);
                 }
                 return 0;
             }
             if (id == ID_DLG_CANCELAR) {
-                if (st) st->cerrado = true;
+                if (st) {
+                    st->cerrado = true;
+                    if (st->padre) EnableWindow(st->padre, TRUE);
+                }
                 DestroyWindow(h);
                 return 0;
             }
             break;
         }
         case WM_CLOSE:
-            if (st) st->cerrado = true;
+            if (st) {
+                st->cerrado = true;
+                if (st->padre) EnableWindow(st->padre, TRUE);
+            }
             DestroyWindow(h);
+            return 0;
+        case WM_DESTROY:
+            if (st) st->cerrado = true;
             return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -197,6 +210,7 @@ Id mostrarDialogoClienteRapido(HWND padre, Servicios& srv) {
     const int y = rcPadre.top + ((rcPadre.bottom - rcPadre.top) - alto) / 2;
 
     EstadoDialogoCliente estado;
+    estado.padre = ventanaRaiz;
     estado.srv = &srv;
 
     EnableWindow(ventanaRaiz, FALSE);
@@ -207,7 +221,13 @@ Id mostrarDialogoClienteRapido(HWND padre, Servicios& srv) {
         Ui::aplicarTemaOscuroVentana(dlg);
         if (estado.edNombre) SetFocus(estado.edNombre);
         MSG msg;
-        while (!estado.cerrado && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        while (!estado.cerrado) {
+            const BOOL gm = GetMessageW(&msg, nullptr, 0, 0);
+            if (gm == 0) {
+                PostQuitMessage(static_cast<int>(msg.wParam));
+                break;
+            }
+            if (gm < 0) break;
             if (!IsDialogMessageW(dlg, &msg)) {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -259,9 +279,13 @@ void OrdenesTab::alCrear() {
     lblMargen_ = Ui::etiqueta(hwnd_, "Margen %:");
     edMargen_ = Ui::campoTexto(hwnd_, ID_MARGEN);
 
-    lblNotas_ = Ui::etiqueta(hwnd_, "Descripción:");
+    lblNotas_ = Ui::etiqueta(hwnd_, "Nota cliente:");
     edNotas_ = Ui::campoTexto(hwnd_, ID_NOTAS);
-    Ui::pista(edNotas_, "Descripción del producto para la factura / detalles de fabricación...");
+    Ui::pista(edNotas_, "Visible en factura y WhatsApp...");
+
+    lblNotasInternas_ = Ui::etiqueta(hwnd_, "Nota interna:");
+    edNotasInternas_ = Ui::campoTexto(hwnd_, ID_NOTAS_INTERNAS);
+    Ui::pista(edNotasInternas_, "Solo taller (no sale en factura)...");
 
     lblLineas_ = Ui::etiqueta(hwnd_, "Piezas y servicios (clic en fila para editar)", Ui::Fuente::Negrita);
     lblPesoProyecto_ = Ui::etiqueta(hwnd_, "Peso total del proyecto: 0.0 g", Ui::Fuente::Negrita);
@@ -281,7 +305,7 @@ void OrdenesTab::alCrear() {
     Ui::comboAgregar(cbTipo_, "Servicio");
     Ui::comboSeleccionar(cbTipo_, 0);
 
-    lblItem_ = Ui::etiqueta(hwnd_, "Bobina:");
+    lblItem_ = Ui::etiqueta(hwnd_, "Material:");
     cbItem_ = Ui::combo(hwnd_, ID_ITEM, false);
     lblDescLinea_ = Ui::etiqueta(hwnd_, "Pieza:");
     edDescLinea_ = Ui::campoTexto(hwnd_, ID_DESC_LINEA);
@@ -296,7 +320,9 @@ void OrdenesTab::alCrear() {
     edCosto_ = Ui::campoTexto(hwnd_, ID_COSTO);
     Ui::pista(edCosto_, "Auto");
     btnAgregar_ = Ui::botonPrimario(hwnd_, ID_AGREGAR, L"+ Agregar");
+    btnCancelarLinea_ = Ui::boton(hwnd_, ID_CANCELAR_LINEA, L"Cancelar");
     btnQuitar_ = Ui::boton(hwnd_, ID_QUITAR, L"Quitar");
+    ShowWindow(btnCancelarLinea_, SW_HIDE);
 
     lblPrecioFinal_ = Ui::etiqueta(hwnd_, "Precio final acordado (USD):", Ui::Fuente::Negrita);
     edPrecioFinal_ = Ui::campoTexto(hwnd_, ID_PRECIO_FINAL);
@@ -382,8 +408,13 @@ void OrdenesTab::alRedimensionar(int ancho, int alto) {
     Ui::mover(edMargen_, x, y, std::max(Ui::px(40), xDer + anchoDer - x), Ui::px(26));
     y += Ui::px(32);
 
+    const int mitadNotas = (anchoDer - Ui::px(12)) / 2;
     Ui::mover(lblNotas_, xDer, y + Ui::px(4), Ui::px(76), Ui::px(20));
-    Ui::mover(edNotas_, xDer + Ui::px(78), y, anchoDer - Ui::px(78), Ui::px(26));
+    Ui::mover(edNotas_, xDer + Ui::px(78), y, std::max(Ui::px(80), mitadNotas - Ui::px(78)), Ui::px(26));
+    const int xNotaInt = xDer + mitadNotas + Ui::px(12);
+    Ui::mover(lblNotasInternas_, xNotaInt, y + Ui::px(4), Ui::px(78), Ui::px(20));
+    Ui::mover(edNotasInternas_, xNotaInt + Ui::px(80), y,
+              std::max(Ui::px(80), xDer + anchoDer - xNotaInt - Ui::px(80)), Ui::px(26));
     y += Ui::px(34);
 
     const int wPesoProy = std::min(Ui::px(340), anchoDer * 48 / 100);
@@ -417,16 +448,17 @@ void OrdenesTab::alRedimensionar(int ancho, int alto) {
     x += wLblDescL;
     Ui::mover(edDescLinea_, x, yFilaA, std::max(Ui::px(60), xDer + anchoDer - x), Ui::px(26));
 
-    // Fila B de editor de lineas (Gramos + Purga + Cant + Precio/u + Agregar + Quitar)
+    // Fila B de editor de lineas (Gramos + Purga + Cant + Precio/u + Agregar + [Cancelar] + Quitar)
     x = xDer;
-    const int wLblGr = Ui::px(46), wLblPu = Ui::px(40), wLblCa = Ui::px(34), wLblPr = Ui::px(52);
-    const int wBtnAg = Ui::px(80), wBtnQu = Ui::px(56);
-    const int fixedB = wLblGr + wLblPu + wLblCa + wLblPr + wBtnAg + wBtnQu + Ui::px(26);
+    const bool editandoLinea = (lineaEditando_ >= 0);
+    const int wLblGr = Ui::px(44), wLblPu = Ui::px(38), wLblCa = Ui::px(32), wLblPr = Ui::px(50);
+    const int wBtnAg = Ui::px(76), wBtnCan = editandoLinea ? Ui::px(60) : 0, wBtnQu = Ui::px(52);
+    const int fixedB = wLblGr + wLblPu + wLblCa + wLblPr + wBtnAg + (editandoLinea ? (wBtnCan + Ui::px(4)) : 0) + wBtnQu + Ui::px(26);
     const int flexB = std::max(Ui::px(120), anchoDer - fixedB);
     const int wGr = flexB * 26 / 100;
-    const int wPu = flexB * 23 / 100;
-    const int wCa = flexB * 21 / 100;
-    const int wPr = std::max(Ui::px(40), flexB - wGr - wPu - wCa);
+    const int wPu = flexB * 22 / 100;
+    const int wCa = flexB * 22 / 100;
+    const int wPr = std::max(Ui::px(38), flexB - wGr - wPu - wCa);
 
     Ui::mover(lblGramos_, x, yFilaB + Ui::px(4), wLblGr, Ui::px(20));
     x += wLblGr;
@@ -443,9 +475,15 @@ void OrdenesTab::alRedimensionar(int ancho, int alto) {
     Ui::mover(lblCosto_, x, yFilaB + Ui::px(4), wLblPr, Ui::px(20));
     x += wLblPr;
     Ui::mover(edCosto_, x, yFilaB, wPr, Ui::px(26));
-    x += wPr + Ui::px(6);
+    x += wPr + Ui::px(5);
     Ui::mover(btnAgregar_, x, yFilaB - Ui::px(1), wBtnAg, Ui::px(28));
+    x += wBtnAg + Ui::px(4);
+    if (editandoLinea) {
+        Ui::mover(btnCancelarLinea_, x, yFilaB - Ui::px(1), wBtnCan, Ui::px(28));
+        x += wBtnCan + Ui::px(4);
+    }
     Ui::mover(btnQuitar_, xDer + anchoDer - wBtnQu, yFilaB - Ui::px(1), wBtnQu, Ui::px(28));
+    ShowWindow(btnCancelarLinea_, editandoLinea ? SW_SHOW : SW_HIDE);
 
     // Zona inferior: Tarjeta Cotizacion + Bloque Precio Final & Checkbox & Total + Botonera responsiva
     const int anchoBloque = Ui::px(228);
@@ -502,6 +540,10 @@ void OrdenesTab::actualizar() {
             return;
         }
         if (!sucio_) cargarOrden(*o, srv_.ordenes.obtenerDetalles(o->id));
+        else {
+            InvalidateRect(hwnd_, &cotizacion_, FALSE);
+            InvalidateRect(hwnd_, &cobrar_, FALSE);
+        }
     } else {
         Ui::pista(edTarifa_, Ui::numeroCorto(cfg_.tarifaHoraMaquinaUsd, 4) + " (config.)");
         Ui::pista(edMargen_, Ui::numeroCorto(cfg_.margenDefectoPct, 2) + " (config.)");
@@ -554,7 +596,22 @@ void OrdenesTab::llenarMaquinas() {
 
 void OrdenesTab::llenarItems(Id filamentoInactivoPermitido) {
     const int tipo = Ui::comboSeleccion(cbTipo_);
+    const int selPrevia = Ui::comboSeleccion(cbItem_);
+    const Id idPrevio = selPrevia >= 0 ? static_cast<Id>(Ui::comboDato(cbItem_, selPrevia)) : 0;
+    std::string clavePrevia;
+    if (tipo == 0 && idPrevio > 0) {
+        for (const Filamento& f : filamentos_) {
+            if (f.id == idPrevio) {
+                clavePrevia = Util::claveMaterialNormalizada(f.material) + "\n" +
+                              Util::claveMaterialNormalizada(f.marca) + "\n" +
+                              Util::claveMaterialNormalizada(f.color);
+                break;
+            }
+        }
+    }
+
     Ui::comboLimpiar(cbItem_);
+    int idxRestaurar = -1;
     if (tipo == 0) {
         auto claveF = [](const Filamento& x) {
             return Util::claveMaterialNormalizada(x.material) + "\n" +
@@ -608,7 +665,8 @@ void OrdenesTab::llenarItems(Id filamentoInactivoPermitido) {
                     etiqueta += " (agotado)";
                 }
             }
-            Ui::comboAgregar(cbItem_, etiqueta, static_cast<LPARAM>(g.repId));
+            const int idx = Ui::comboAgregar(cbItem_, etiqueta, static_cast<LPARAM>(g.repId));
+            if (!clavePrevia.empty() && k == clavePrevia) idxRestaurar = idx;
         }
 
         if (filamentoInactivoPermitido > 0) {
@@ -616,13 +674,16 @@ void OrdenesTab::llenarItems(Id filamentoInactivoPermitido) {
                 if (f.id == filamentoInactivoPermitido && !f.activo &&
                     grupos.find(claveF(f)) == grupos.end()) {
                     const std::string etiqueta = f.nombreCompleto() + "  —  " + Ui::gramos(f.pesoActualG) + " [inactiva]";
-                    Ui::comboAgregar(cbItem_, etiqueta, static_cast<LPARAM>(f.id));
+                    const int idx = Ui::comboAgregar(cbItem_, etiqueta, static_cast<LPARAM>(f.id));
+                    if (idPrevio == f.id) idxRestaurar = idx;
                     break;
                 }
             }
         }
     }
-    if (Ui::comboCantidad(cbItem_) > 0) Ui::comboSeleccionar(cbItem_, 0);
+    if (Ui::comboCantidad(cbItem_) > 0) {
+        Ui::comboSeleccionar(cbItem_, idxRestaurar >= 0 ? idxRestaurar : 0);
+    }
 }
 
 void OrdenesTab::recargarLista() {
@@ -693,27 +754,38 @@ void OrdenesTab::duplicar() {
         Ui::aviso(hwnd_, "Selecciona primero una orden existente (o llena los datos actuales) para duplicarla.");
         return;
     }
+    const bool habiaCambios = sucio_;
     if (!confirmarDescartar()) return;
 
     Orden copia = actual_;
+    std::vector<DetalleOrden> detallesCopia = lineas_;
+    if (habiaCambios && actual_.id != 0) {
+        const auto guardada = srv_.ordenes.obtener(actual_.id);
+        if (guardada) {
+            copia = *guardada;
+            detallesCopia = srv_.ordenes.obtenerDetalles(actual_.id);
+        }
+    } else if (!habiaCambios) {
+        const int cliIdx = Ui::comboSeleccion(cbCliente_);
+        if (cliIdx >= 0) copia.clienteId = static_cast<Id>(Ui::comboDato(cbCliente_, cliIdx));
+        const int mqIdx = Ui::comboSeleccion(cbMaquina_);
+        if (mqIdx >= 0) copia.maquinaId = static_cast<Id>(Ui::comboDato(cbMaquina_, mqIdx));
+        copia.descripcion = Ui::textoDe(edTrabajo_);
+        copia.notas = Ui::textoDe(edNotas_);
+        copia.notasInternas = Ui::textoDe(edNotasInternas_);
+        double h = 0.0;
+        copia.horasImpresion = (Ui::leerTiempoHoras(Ui::textoDe(edHoras_), h) && h >= 0.0) ? h : 0.0;
+        if (!Ui::leerNumero(Ui::textoDe(edTarifa_), copia.tarifaHoraUsd)) copia.tarifaHoraUsd = cfg_.tarifaHoraMaquinaUsd;
+        if (!Ui::leerNumero(Ui::textoDe(edMargen_), copia.margenPorcentaje)) copia.margenPorcentaje = cfg_.margenDefectoPct;
+        if (!Ui::leerNumero(Ui::textoDe(edPrecioFinal_), copia.precioFinalUsd)) copia.precioFinalUsd = 0.0;
+    }
+
     copia.id = 0;
     copia.estado = EstadoOrden::Cotizado;
     copia.inventarioDescontado = false;
     copia.fechaCreacion.clear();
     copia.fechaCompletada.clear();
 
-    const int cliIdx = Ui::comboSeleccion(cbCliente_);
-    if (cliIdx >= 0) copia.clienteId = static_cast<Id>(Ui::comboDato(cbCliente_, cliIdx));
-    const int mqIdx = Ui::comboSeleccion(cbMaquina_);
-    if (mqIdx >= 0) copia.maquinaId = static_cast<Id>(Ui::comboDato(cbMaquina_, mqIdx));
-    copia.descripcion = Ui::textoDe(edTrabajo_);
-    copia.notas = Ui::textoDe(edNotas_);
-    Ui::leerTiempoHoras(Ui::textoDe(edHoras_), copia.horasImpresion);
-    if (!Ui::leerNumero(Ui::textoDe(edTarifa_), copia.tarifaHoraUsd)) copia.tarifaHoraUsd = cfg_.tarifaHoraMaquinaUsd;
-    if (!Ui::leerNumero(Ui::textoDe(edMargen_), copia.margenPorcentaje)) copia.margenPorcentaje = cfg_.margenDefectoPct;
-    if (!Ui::leerNumero(Ui::textoDe(edPrecioFinal_), copia.precioFinalUsd)) copia.precioFinalUsd = 0.0;
-
-    std::vector<DetalleOrden> detallesCopia = lineas_;
     for (DetalleOrden& d : detallesCopia) {
         d.id = 0;
         d.ordenId = 0;
@@ -724,10 +796,10 @@ void OrdenesTab::duplicar() {
     cargando_ = false;
     filaActual_ = -1;
 
-    cargarOrden(copia, detallesCopia);
+    cargarOrden(copia, detallesCopia, true);
     sucio_ = true;
     SetFocus(cbCliente_);
-    Ui::info(hwnd_, "Orden duplicada como una nueva cotización.\nPuedes cambiar el cliente o las cantidades y presionar 'Guardar cotización'.");
+    Ui::info(hwnd_, "Orden duplicada como una nueva cotización.\nPuedes cambiar el cliente o las cantidades y presionar 'Guardar cotiz.'.");
 }
 
 void OrdenesTab::crearClienteRapido() {
@@ -743,22 +815,27 @@ void OrdenesTab::crearClienteRapido() {
     }
 }
 
-void OrdenesTab::cargarOrden(const Orden& orden, const std::vector<DetalleOrden>& detalles) {
+void OrdenesTab::cargarOrden(const Orden& orden, const std::vector<DetalleOrden>& detalles, bool esDuplicado) {
     cargando_ = true;
     actual_ = orden;
     lineas_ = detalles;
     lineaEditando_ = -1;
-    const bool existe = actual_.id != 0;
+    const bool mostrarValores = (actual_.id != 0) || esDuplicado;
 
     llenarClientes();
     llenarMaquinas();
     Ui::comboSeleccionar(cbCliente_, Ui::comboBuscarDato(cbCliente_, static_cast<LPARAM>(actual_.clienteId)));
     Ui::comboSeleccionar(cbMaquina_, Ui::comboBuscarDato(cbMaquina_, static_cast<LPARAM>(actual_.maquinaId)));
     Ui::ponerTexto(edTrabajo_, actual_.descripcion);
-    Ui::ponerTexto(edHoras_, existe ? Ui::numeroCorto(actual_.horasImpresion, 2) : std::string());
-    Ui::ponerTexto(edTarifa_, existe ? Ui::numeroCorto(actual_.tarifaHoraUsd, 4) : std::string());
-    Ui::ponerTexto(edMargen_, existe ? Ui::numeroCorto(actual_.margenPorcentaje, 2) : std::string());
+    Ui::ponerTexto(edHoras_, mostrarValores ? Ui::numeroCorto(actual_.horasImpresion, 2) : std::string());
+    Ui::ponerTexto(edTarifa_, (mostrarValores && actual_.tarifaHoraUsd >= 0.0)
+                                  ? Ui::numeroCorto(actual_.tarifaHoraUsd, 4)
+                                  : std::string());
+    Ui::ponerTexto(edMargen_, (mostrarValores && actual_.margenPorcentaje >= 0.0)
+                                  ? Ui::numeroCorto(actual_.margenPorcentaje, 2)
+                                  : std::string());
     Ui::ponerTexto(edNotas_, actual_.notas);
+    Ui::ponerTexto(edNotasInternas_, actual_.notasInternas);
     Ui::ponerTexto(edPrecioFinal_, actual_.precioFinalUsd > 0 ? Ui::numeroCorto(actual_.precioFinalUsd, 2) : std::string());
 
     cargando_ = false;
@@ -782,6 +859,7 @@ void OrdenesTab::aplicarModo() {
     EnableWindow(edTarifa_, ed ? TRUE : FALSE);
     EnableWindow(edMargen_, ed ? TRUE : FALSE);
     EnableWindow(edNotas_, ed ? TRUE : FALSE);
+    EnableWindow(edNotasInternas_, ed ? TRUE : FALSE);
     EnableWindow(edPrecioFinal_, ed ? TRUE : FALSE);
     EnableWindow(btnDuplicar_, existe ? TRUE : FALSE);
     EnableWindow(btnGuardar_, ed ? TRUE : FALSE);
@@ -819,8 +897,17 @@ void OrdenesTab::ajustarControlesLinea() {
     InvalidateRect(btnAgregar_, nullptr, FALSE);
     Ui::ponerTexto(lblLineas_,
                    lineaEditando_ >= 0
-                       ? ("Editando línea #" + std::to_string(lineaEditando_ + 1) + " — modifica abajo o pulsa Quitar")
+                       ? ("Editando línea #" + std::to_string(lineaEditando_ + 1) + " — pulsa Actualizar o Cancelar")
                        : "Piezas y servicios (clic en fila para editar)");
+    RECT rcCli = {};
+    GetClientRect(hwnd_, &rcCli);
+    if (rcCli.right > 0 && rcCli.bottom > 0 && btnCancelarLinea_) {
+        const bool visActual = IsWindowVisible(btnCancelarLinea_) != FALSE;
+        const bool visNueva = (lineaEditando_ >= 0);
+        if (visActual != visNueva) {
+            alRedimensionar(rcCli.right - rcCli.left, rcCli.bottom - rcCli.top);
+        }
+    }
 }
 
 void OrdenesTab::seleccionarLinea(int indice) {
@@ -936,7 +1023,7 @@ bool OrdenesTab::construirLineaBorrador(DetalleOrden& out) const {
         out.gramosPieza = gramos;
         out.gramosPurgaSoporte = purga;
         out.cantidad = cantidad;
-        out.costoUnitarioUsd = bobina->precioVentaGramo;
+        out.costoUnitarioUsd = bobina->costoPorGramo;
         out.subtotalUsd = Util::redondear(out.gramosTotales() * out.costoUnitarioUsd, 4);
         out.precioManualUnitarioUsd = Util::redondear(precioManual, 4);
         return true;
@@ -955,17 +1042,6 @@ bool OrdenesTab::construirLineaBorrador(DetalleOrden& out) const {
     out.subtotalUsd = Util::redondear(cantidad * costo, 4);
     out.precioManualUnitarioUsd = Util::redondear(costo, 4);
     return true;
-}
-
-void OrdenesTab::actualizarLineaEnEdicion() {
-    if (lineaEditando_ < 0 || static_cast<size_t>(lineaEditando_) >= lineas_.size()) return;
-    DetalleOrden mod;
-    if (construirLineaBorrador(mod)) {
-        mod.id = lineas_[static_cast<size_t>(lineaEditando_)].id;
-        mod.ordenId = lineas_[static_cast<size_t>(lineaEditando_)].ordenId;
-        lineas_[static_cast<size_t>(lineaEditando_)] = mod;
-        sucio_ = true;
-    }
 }
 
 std::string OrdenesTab::nombreMaterial(const DetalleOrden& linea) const {
@@ -988,14 +1064,11 @@ void OrdenesTab::mostrarLineas() {
     if (Ui::leerNumero(Ui::textoDe(edMargen_), v) && v >= 0) margen = v;
 
     double finalManual = 0.0;
-    const bool hayFinalManual = Ui::leerNumero(Ui::textoDe(edPrecioFinal_), finalManual) && finalManual > 0.0;
+    if (!Ui::leerNumero(Ui::textoDe(edPrecioFinal_), finalManual) || finalManual < 0.0) finalManual = 0.0;
 
-    std::vector<double> subVenta(lineas_.size(), 0.0);
-    double sumaVenta = 0.0;
-    for (size_t i = 0; i < lineas_.size(); ++i) {
-        subVenta[i] = OrdenService::calcularSubtotalVentaLinea(lineas_[i], horas, tarifa, margen, lineas_);
-        sumaVenta += subVenta[i];
-    }
+    std::vector<double> unitarios;
+    std::vector<double> subtotales;
+    ReporteExport::calcularPreciosVentaLineas(lineas_, horas, tarifa, margen, finalManual, unitarios, subtotales);
 
     const bool prevCargando = cargandoLinea_;
     cargandoLinea_ = true;
@@ -1016,27 +1089,13 @@ void OrdenesTab::mostrarLineas() {
             pesoTotalStr = Ui::gramos(d.gramosTotales());
         }
 
-        const double cant = d.cantidad > 0 ? d.cantidad : 1.0;
-        double subtotalLinea = subVenta[i];
-        double precioUnitPieza =
-            d.precioManualUnitarioUsd > 0.0 ? Util::redondear(d.precioManualUnitarioUsd) : Util::redondear(subtotalLinea / cant);
-
-        if (hayFinalManual && !lineas_.empty()) {
-            if (sumaVenta > 0.0) {
-                subtotalLinea = Util::redondear(finalManual * (subVenta[i] / sumaVenta));
-            } else {
-                subtotalLinea = Util::redondear(finalManual / static_cast<double>(lineas_.size()));
-            }
-            precioUnitPieza = Util::redondear(subtotalLinea / cant);
-        }
-
         const std::vector<std::string> celdas = {nombreMaterial(d),
                                                  d.descripcion.empty() ? d.tipoLinea : d.descripcion,
                                                  pesoUnitStr,
                                                  Ui::numeroCorto(d.cantidad, 2),
                                                  pesoTotalStr,
-                                                 Ui::usd(precioUnitPieza),
-                                                 Ui::usd(subtotalLinea)};
+                                                 Ui::usd(unitarios[i]),
+                                                 Ui::usd(subtotales[i])};
         if (!mismoTamano) {
             Ui::listaAgregar(listaLineas_, celdas, static_cast<LPARAM>(i));
         } else {
@@ -1069,8 +1128,14 @@ void OrdenesTab::recalcular() {
     const bool hayBorrador = editable() && construirLineaBorrador(borrador);
 
     std::vector<DetalleOrden> lineasParaCalculo = lineas_;
-    if (lineaEditando_ == -1 && hayBorrador) {
-        lineasParaCalculo.push_back(borrador);
+    if (hayBorrador) {
+        if (lineaEditando_ >= 0 && static_cast<size_t>(lineaEditando_) < lineasParaCalculo.size()) {
+            borrador.id = lineasParaCalculo[static_cast<size_t>(lineaEditando_)].id;
+            borrador.ordenId = lineasParaCalculo[static_cast<size_t>(lineaEditando_)].ordenId;
+            lineasParaCalculo[static_cast<size_t>(lineaEditando_)] = borrador;
+        } else {
+            lineasParaCalculo.push_back(borrador);
+        }
     }
 
     cot_ = OrdenService::calcularCotizacion(horas, tarifa, margen, lineasParaCalculo);
@@ -1131,30 +1196,42 @@ void OrdenesTab::alPintar(HDC dc, const RECT& area) {
     Ui::dibujarTarjeta(dc, cobrar_, nullptr, Ui::Color::ExitoFondo, Ui::Color::Exito);
 
     const int relleno = Ui::px(12);
-    const int anchoCol = (cotizacion_.right - cotizacion_.left - 3 * relleno) / 2;
-    auto fila = [&](int columna, int numero, const wchar_t* concepto, const std::string& valor, bool destacada) {
+    const int anchoCol = std::max(Ui::px(40), static_cast<int>((cotizacion_.right - cotizacion_.left - 3 * relleno) / 2));
+    auto fila = [&](int columna, int numero, const wchar_t* concepto, const std::string& valor, bool destacada,
+                    COLORREF colorVal = Ui::Color::TextoPrincipal) {
         const int x = cotizacion_.left + relleno + columna * (anchoCol + relleno);
         const int y = cotizacion_.top + Ui::px(10) + numero * Ui::px(24);
-        RECT r = {x, y, x + anchoCol, y + Ui::px(21)};
+        const int wVal = std::min(Ui::px(76), anchoCol * 48 / 100);
+        RECT rEtq = {x, y, std::max(x + Ui::px(20), x + anchoCol - wVal - Ui::px(4)), y + Ui::px(21)};
+        RECT rVal = {std::max(x + Ui::px(20), x + anchoCol - wVal), y, x + anchoCol, y + Ui::px(21)};
         SelectObject(dc, Ui::fuente(destacada ? Ui::Fuente::Negrita : Ui::Fuente::Normal));
         SetTextColor(dc, destacada ? Ui::Color::TextoPrincipal : Ui::Color::TextoSecundario);
-        DrawTextW(dc, concepto, -1, &r, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
-        SetTextColor(dc, Ui::Color::TextoPrincipal);
+        DrawTextW(dc, concepto, -1, &rEtq, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        SetTextColor(dc, colorVal);
         const std::wstring v = Ui::w(valor);
-        DrawTextW(dc, v.c_str(), -1, &r, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_NOPREFIX);
+        DrawTextW(dc, v.c_str(), -1, &rVal, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
     };
-    fila(0, 0, L"Peso total a gastar", Ui::gramos(cot_.gramosTotales), true);
-    fila(0, 1, L"Material (filamento)", Ui::usd(cot_.costoMaterialUsd), false);
-    fila(0, 2, L"Fabricación (horas × tarifa)", Ui::usd(cot_.costoMaquinaUsd), false);
-    fila(0, 3, L"Servicios adicionales", Ui::usd(cot_.costoExtrasUsd), false);
-    fila(1, 0, L"Costo base total", Ui::usd(cot_.costoTotalUsd), true);
-    fila(1, 1, L"Margen aplicado", Ui::numeroCorto(cot_.margenPorcentaje, 2) + " %", false);
-    fila(1, 2, L"Precio sugerido", Ui::usd(cot_.precioSugeridoUsd), true);
-    fila(1, 3, L"Ganancia estimada", Ui::usd(cot_.gananciaEstimadaUsd), false);
 
     double precio = cot_.precioSugeridoUsd;
     double final = 0.0;
     if (Ui::leerNumero(Ui::textoDe(edPrecioFinal_), final) && final > 0) precio = final;
+    const double gananciaReal = Util::redondear(precio - cot_.costoTotalUsd);
+    const COLORREF colorGan = gananciaReal >= 0.0 ? Ui::Color::ExitoHover : Ui::Color::PeligroHover;
+
+    fila(0, 0, L"Peso total", Ui::gramos(cot_.gramosTotales), true);
+    fila(0, 1, L"Filamento (costo)", Ui::usd(cot_.costoMaterialUsd), false);
+    fila(0, 2, L"Fabricación (máq.)", Ui::usd(cot_.costoMaquinaUsd), false);
+    fila(0, 3, L"Servicios extras", Ui::usd(cot_.costoExtrasUsd), false);
+    fila(1, 0, L"Costo base total", Ui::usd(cot_.costoTotalUsd), true);
+    fila(1, 1, L"Margen aplicado", Ui::numeroCorto(cot_.margenPorcentaje, 2) + " %", false);
+    fila(1, 2, L"Precio sugerido", Ui::usd(cot_.precioSugeridoUsd), true);
+    fila(1, 3, L"Ganancia estimada", Ui::usd(gananciaReal), true, colorGan);
+
+    double tasaVista = cfg_.tasaCambio > 0.0 ? cfg_.tasaCambio : 1.0;
+    double localVista = Util::redondear(precio * tasaVista);
+    if (entregada && actual_.id > 0 && std::fabs(precio - actual_.precioEfectivoUsd()) < 0.005) {
+        obtenerTasaDocumento(actual_, cfg_, tasaVista, localVista);
+    }
 
     const int x1 = cobrar_.left + relleno;
     const int x2 = cobrar_.right - relleno;
@@ -1170,8 +1247,8 @@ void OrdenesTab::alPintar(HDC dc, const RECT& area) {
     RECT r2 = {x1, cobrar_.top + Ui::px(24), x2, cobrar_.bottom - Ui::px(3)};
     SelectObject(dc, Ui::fuente(Ui::Fuente::Normal));
     SetTextColor(dc, Ui::Color::TextoSecundario);
-    const std::wstring local = Ui::w(Ui::local(Util::redondear(precio * cfg_.tasaCambio), cfg_.monedaLocal));
-    DrawTextW(dc, local.c_str(), -1, &r2, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_NOPREFIX);
+    const std::wstring local = Ui::w(Ui::local(localVista, cfg_.monedaLocal));
+    DrawTextW(dc, local.c_str(), -1, &r2, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 
     SelectObject(dc, fuenteInicial);
 }
@@ -1193,6 +1270,7 @@ void OrdenesTab::alComando(int id, int codigo, HWND origen) {
             break;
         case ID_TRABAJO:
         case ID_NOTAS:
+        case ID_NOTAS_INTERNAS:
             if (codigo == EN_CHANGE && !cargando_) sucio_ = true;
             break;
         case ID_MAQUINA:
@@ -1241,13 +1319,11 @@ void OrdenesTab::alComando(int id, int codigo, HWND origen) {
             if (codigo == CBN_SELCHANGE && !cargando_ && !cargandoLinea_) {
                 llenarItems();
                 ajustarControlesLinea();
-                actualizarLineaEnEdicion();
                 recalcular();
             }
             break;
         case ID_ITEM:
             if (codigo == CBN_SELCHANGE && !cargando_ && !cargandoLinea_) {
-                actualizarLineaEnEdicion();
                 recalcular();
             }
             break;
@@ -1257,12 +1333,17 @@ void OrdenesTab::alComando(int id, int codigo, HWND origen) {
         case ID_CANTIDAD:
         case ID_COSTO:
             if (codigo == EN_CHANGE && !cargando_ && !cargandoLinea_) {
-                actualizarLineaEnEdicion();
                 recalcular();
             }
             break;
         case ID_AGREGAR:
             if (codigo == BN_CLICKED) agregarLinea();
+            break;
+        case ID_CANCELAR_LINEA:
+            if (codigo == BN_CLICKED) {
+                limpiarControlesLinea();
+                recalcular();
+            }
             break;
         case ID_QUITAR:
             if (codigo == BN_CLICKED) quitarLinea();
@@ -1390,9 +1471,15 @@ void OrdenesTab::quitarLinea() {
 }
 
 bool OrdenesTab::guardarInterno() {
-    return Ui::ejecutarSeguro(hwnd_, [this] {
+    std::vector<std::string> avisos;
+    const bool ok = Ui::ejecutarSeguro(hwnd_, [&] {
         if (lineaEditando_ >= 0 && static_cast<size_t>(lineaEditando_) < lineas_.size()) {
-            actualizarLineaEnEdicion();
+            DetalleOrden mod;
+            if (construirLineaBorrador(mod)) {
+                mod.id = lineas_[static_cast<size_t>(lineaEditando_)].id;
+                mod.ordenId = lineas_[static_cast<size_t>(lineaEditando_)].ordenId;
+                lineas_[static_cast<size_t>(lineaEditando_)] = mod;
+            }
             limpiarControlesLinea();
         } else {
             DetalleOrden pendiente;
@@ -1415,12 +1502,13 @@ bool OrdenesTab::guardarInterno() {
         o.tarifaHoraUsd = Ui::numeroNoNegativo(edTarifa_, "Tarifa por hora", -1.0);
         o.margenPorcentaje = Ui::numeroNoNegativo(edMargen_, "Margen", -1.0);
         o.notas = Ui::textoDe(edNotas_);
+        o.notasInternas = Ui::textoDe(edNotasInternas_);
 
         if (o.id == 0) {
             o.estado = EstadoOrden::Cotizado;
-            srv_.ordenes.crearOrden(o, lineas_);
+            avisos = srv_.ordenes.crearOrden(o, lineas_);
         } else {
-            srv_.ordenes.actualizarOrden(o, lineas_);
+            avisos = srv_.ordenes.actualizarOrden(o, lineas_);
         }
 
         recargarCatalogos();
@@ -1430,6 +1518,26 @@ bool OrdenesTab::guardarInterno() {
         llenarItems();
         recargarLista();
     });
+    if (ok && !avisos.empty()) {
+        std::string mensaje;
+        for (const std::string& a : avisos) mensaje += (mensaje.empty() ? "" : "\n\n") + a;
+        Ui::aviso(hwnd_, mensaje);
+    }
+    return ok;
+}
+
+void OrdenesTab::obtenerTasaDocumento(const Orden& o, const Configuracion& cfg,
+                                      double& tasaOut, double& localOut) const {
+    tasaOut = cfg.tasaCambio > 0.0 ? cfg.tasaCambio : 1.0;
+    const double totalUsd = o.precioEfectivoUsd();
+    localOut = Util::redondear(totalUsd * tasaOut);
+    if (o.estado == EstadoOrden::Entregado && o.id > 0) {
+        const auto cobro = srv_.ordenes.obtenerCobroOrden(o.id);
+        if (cobro && cobro->tasaCambio > 0.0) {
+            tasaOut = cobro->tasaCambio;
+            localOut = cobro->montoLocal > 0.0 ? cobro->montoLocal : Util::redondear(totalUsd * tasaOut);
+        }
+    }
 }
 
 void OrdenesTab::guardar() {
@@ -1441,7 +1549,6 @@ void OrdenesTab::entregarOrden() {
     const bool hayBorrador = construirLineaBorrador(borradorPendiente);
 
     if (actual_.estado == EstadoOrden::Entregado && actual_.id != 0) {
-        if ((sucio_ || hayBorrador) && !guardarInterno()) return;
         if (!Ui::confirmar(hwnd_,
                            "¿Revertir la orden N° " + std::to_string(actual_.id) +
                                " al estado Cotizado?\n\n"
@@ -1460,13 +1567,23 @@ void OrdenesTab::entregarOrden() {
         return;
     }
 
+    // Calcular el total proyectado SIN guardar todavia para no modificar la BD si el usuario cancela
+    double totalProyectado = cot_.precioSugeridoUsd;
+    double finalManual = 0.0;
+    if (Ui::leerNumero(Ui::textoDe(edPrecioFinal_), finalManual) && finalManual > 0.0) {
+        totalProyectado = finalManual;
+    }
+    const std::string etqOrden = (actual_.id != 0)
+                                     ? ("la orden N° " + std::to_string(actual_.id))
+                                     : "esta nueva orden";
+    if (!Ui::confirmar(hwnd_, "¿Marcar " + etqOrden +
+                                  " como Entregada?\nEsto descontará el filamento de las bobinas y acreditará " +
+                                  Ui::usd(totalProyectado) + " en Caja inmediatamente.")) {
+        return;
+    }
+
     if (actual_.id == 0 || sucio_ || hayBorrador) {
         if (!guardarInterno()) return;
-    }
-    if (!Ui::confirmar(hwnd_, "¿Marcar la orden N° " + std::to_string(actual_.id) +
-                                  " como Entregada?\nEsto descontará el filamento de las bobinas y acreditará " +
-                                  Ui::usd(actual_.precioEfectivoUsd()) + " en Caja inmediatamente.")) {
-        return;
     }
 
     std::vector<std::string> avisos;
@@ -1497,198 +1614,21 @@ void OrdenesTab::exportarReciboHtml() {
         const std::optional<Cliente> cli = srv_.clientes.obtener(actual_.clienteId);
         const std::string logoTallerUri = Ui::archivoImagenADataUri(cfg.logoTallerRuta);
         const std::string logoClienteUri = cli ? Ui::archivoImagenADataUri(cli->logoRuta) : std::string();
-        const bool entregada = (actual_.estado == EstadoOrden::Entregado);
         const bool mostrarPeso = (SendMessageW(chkPesoFactura_, BM_GETCHECK, 0, 0) == BST_CHECKED);
-        const double totalUsd = actual_.precioEfectivoUsd();
-        const double totalLocal = Util::redondear(totalUsd * cfg.tasaCambio);
-        const bool hayFinalManual = actual_.precioFinalUsd > 0.0;
 
-        std::vector<double> subVenta(lineas_.size(), 0.0);
-        double sumaVenta = 0.0;
-        for (size_t i = 0; i < lineas_.size(); ++i) {
-            subVenta[i] = OrdenService::calcularSubtotalVentaLinea(
-                lineas_[i], actual_.horasImpresion, actual_.tarifaHoraUsd, actual_.margenPorcentaje, lineas_);
-            sumaVenta += subVenta[i];
-        }
+        double tasaDoc = 1.0, localDoc = 0.0;
+        obtenerTasaDocumento(actual_, cfg, tasaDoc, localDoc);
 
-        std::string html = R"HTML(<!DOCTYPE html>
-<html lang="es">
-<head>
-<meta charset="UTF-8">
-<title>)HTML" + Util::escaparHtml(cfg.nombreTaller) + " - Orden #" + std::to_string(actual_.id) + R"HTML(</title>
-<style>
-  body { font-family: 'Segoe UI', system-ui, sans-serif; background: #f1f5f9; color: #0f172a; margin: 0; padding: 32px; }
-  .hoja { max-width: 820px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 36px 42px; box-shadow: 0 4px 20px rgba(15,23,42,0.08); }
-  .cabecera { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #e2e8f0; padding-bottom: 20px; margin-bottom: 24px; gap: 16px; }
-  .empresa-wrap { display: flex; align-items: center; gap: 16px; }
-  .logo-taller { max-width: 150px; max-height: 76px; width: auto; height: auto; object-fit: contain; border-radius: 6px; }
-  .empresa h1 { margin: 0 0 6px 0; font-size: 26px; color: #1e293b; }
-  .empresa p { margin: 2px 0; color: #64748b; font-size: 13px; }
-  .insignia { display: inline-block; padding: 6px 14px; border-radius: 999px; font-weight: 700; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
-  .cotizado { background: #dbeafe; color: #1d4ed8; }
-  .entregado { background: #dcfce7; color: #15803d; }
-  .bloques { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 24px; }
-  .bloque { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 18px; }
-  .bloque-cliente-hdr { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-  .logo-cliente { max-width: 96px; max-height: 52px; width: auto; height: auto; object-fit: contain; border-radius: 4px; flex-shrink: 0; }
-  .bloque h3 { margin: 0 0 8px 0; font-size: 12px; text-transform: uppercase; color: #64748b; letter-spacing: 0.5px; }
-  .bloque p { margin: 4px 0; font-size: 14px; }
-  table { width: 100%; border-collapse: collapse; margin-bottom: 24px; }
-  th { background: #0f172a; color: #fff; text-align: left; padding: 10px 14px; font-size: 13px; }
-  td { padding: 11px 14px; border-bottom: 1px solid #e2e8f0; font-size: 14px; }
-  .der { text-align: right; }
-  .totales { margin-left: auto; width: 340px; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 16px 20px; }
-  .totales .fila { display: flex; justify-content: space-between; margin: 6px 0; font-size: 14px; }
-  .totales .principal { font-size: 21px; font-weight: 700; color: #15803d; border-top: 1px solid #bbf7d0; padding-top: 8px; margin-top: 8px; }
-  .acciones { text-align: center; margin-bottom: 20px; }
-  .btn { background: #2563eb; color: #fff; border: none; padding: 10px 22px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 14px; }
-  @media print { body { background: #fff; padding: 0; } .hoja { box-shadow: none; padding: 10px; } .acciones { display: none; } }
-</style>
-</head>
-<body>
-<div class="acciones">
-  <button class="btn" onclick="window.print()">Imprimir o Guardar como PDF</button>
-</div>
-<div class="hoja">
-  <div class="cabecera">
-    <div class="empresa-wrap">)HTML" + (logoTallerUri.empty() ? std::string() : ("<img class=\"logo-taller\" src=\"" + logoTallerUri + "\" alt=\"Logo del taller\">")) + R"HTML(
-      <div class="empresa">
-        <h1>)HTML" + Util::escaparHtml(cfg.nombreTaller) + R"HTML(</h1>
-        <p>Servicio Profesional de Impresión 3D y Manufactura Aditiva</p>)HTML";
-
-        if (!cfg.rifTaller.empty()) html += "<p>RIF / NIT: " + Util::escaparHtml(cfg.rifTaller) + "</p>";
-        if (!cfg.telefonoTaller.empty()) html += "<p>Contacto: " + Util::escaparHtml(cfg.telefonoTaller) + "</p>";
-        if (!cfg.direccionTaller.empty()) html += "<p>" + Util::escaparHtml(cfg.direccionTaller) + "</p>";
-
-        html += R"HTML(
-      </div>
-    </div>
-    <div style="text-align:right;">
-      <span class="insignia )HTML" + std::string(entregada ? "entregado" : "cotizado") + R"HTML(">)HTML" +
-                std::string(entregada ? "NOTA DE ENTREGA / PAGADO" : "COTIZACIÓN DE IMPRESIÓN 3D") + R"HTML(</span>
-      <h2 style="margin:10px 0 0 0;">Orden N° )HTML" + std::to_string(actual_.id) + R"HTML(</h2>
-    </div>
-  </div>
-  <div class="bloques">
-    <div class="bloque">
-      <h3>Cliente</h3>
-      <div class="bloque-cliente-hdr">
-        <div>
-          <p><strong>)HTML" + Util::escaparHtml(cli ? cli->nombre : actual_.clienteNombre) + R"HTML(</strong></p>)HTML";
-        if (cli && !cli->documento.empty()) html += "<p>Cédula / RIF: " + Util::escaparHtml(cli->documento) + "</p>";
-        if (cli && !cli->telefono.empty()) html += "<p>Teléfono: " + Util::escaparHtml(cli->telefono) + "</p>";
-        if (cli && !cli->correo.empty()) html += "<p>Correo: " + Util::escaparHtml(cli->correo) + "</p>";
-
-        html += R"HTML(
-        </div>)HTML" + (logoClienteUri.empty() ? std::string() : ("<img class=\"logo-cliente\" src=\"" + logoClienteUri + "\" alt=\"Logo del cliente\">")) + R"HTML(
-      </div>
-    </div>
-    <div class="bloque">
-      <h3>Detalles del Proyecto 3D</h3>
-      <p><strong>)HTML" + Util::escaparHtml(actual_.descripcion) + R"HTML(</strong></p>)HTML";
-        if (actual_.horasImpresion > 0) {
-            html += "<p>Tiempo de fabricación: " + Ui::numeroCorto(actual_.horasImpresion, 2) + " horas</p>";
-        }
-        if (!actual_.maquinaNombre.empty()) {
-            html += "<p>Máquina: " + Util::escaparHtml(actual_.maquinaNombre) + "</p>";
-        }
-        if (!actual_.notas.empty()) {
-            html += "<p>Descripción del producto: " + Util::escaparHtml(actual_.notas) + "</p>";
-        }
-
-        html += R"HTML(
-    </div>
-  </div>
-  <table>
-    <thead>
-      <tr>
-        <th>Pieza / Descripción</th>)HTML";
-        if (mostrarPeso) {
-            html += "<th>Detalle de Peso</th>";
-        }
-        html += R"HTML(
-        <th class="der">Cantidad</th>
-        <th class="der">Costo Unitario</th>
-        <th class="der">Subtotal</th>
-      </tr>
-    </thead>
-    <tbody>)HTML";
-
-        if (!lineas_.empty()) {
-            double acumulado = 0.0;
-            for (size_t i = 0; i < lineas_.size(); ++i) {
-                const DetalleOrden& d = lineas_[i];
-                const double cant = d.cantidad > 0 ? d.cantidad : 1.0;
-
-                double subtotalCliente = subVenta[i];
-                double unitarioCliente =
-                    d.precioManualUnitarioUsd > 0.0
-                        ? Util::redondear(d.precioManualUnitarioUsd)
-                        : Util::redondear(subtotalCliente / cant);
-                if (hayFinalManual && totalUsd > 0.0) {
-                    if (i + 1 == lineas_.size()) {
-                        subtotalCliente = std::max(0.0, Util::redondear(totalUsd - acumulado));
-                    } else if (sumaVenta > 0.0) {
-                        subtotalCliente = Util::redondear(totalUsd * (subVenta[i] / sumaVenta));
-                        acumulado += subtotalCliente;
-                    } else {
-                        subtotalCliente = Util::redondear(totalUsd / static_cast<double>(lineas_.size()));
-                        acumulado += subtotalCliente;
-                    }
-                    unitarioCliente = Util::redondear(subtotalCliente / cant);
-                }
-                const std::string nombrePieza = !d.descripcion.empty() ? d.descripcion : actual_.descripcion;
-
-                html += "<tr><td><strong>" + Util::escaparHtml(nombrePieza) + "</strong></td>";
-                if (mostrarPeso) {
-                    const std::string detPeso =
-                        d.tipoLinea == TipoLinea::Filamento
-                            ? (Ui::numeroCorto(d.gramosPieza + d.gramosPurgaSoporte, 1) + " g/u (" +
-                               Ui::numeroCorto(d.gramosTotales(), 1) + " g total)")
-                            : "—";
-                    html += "<td>" + Util::escaparHtml(detPeso) + "</td>";
-                }
-                html += "<td class=\"der\">" + Ui::numeroCorto(d.cantidad, 2) + "</td>"
-                        "<td class=\"der\">" + Util::escaparHtml(Ui::usd(unitarioCliente)) + "</td>"
-                        "<td class=\"der\"><strong>" + Util::escaparHtml(Ui::usd(subtotalCliente)) + "</strong></td></tr>";
-            }
-        } else {
-            html += "<tr><td><strong>" + Util::escaparHtml(actual_.descripcion) + "</strong></td>";
-            if (mostrarPeso) html += "<td>—</td>";
-            html += "<td class=\"der\">1</td>"
-                    "<td class=\"der\">" + Util::escaparHtml(Ui::usd(totalUsd)) + "</td>"
-                    "<td class=\"der\"><strong>" + Util::escaparHtml(Ui::usd(totalUsd)) + "</strong></td></tr>";
-        }
-
-        html += R"HTML(
-    </tbody>
-  </table>
-  <div class="totales">
-    <div class="fila principal">
-      <span>Total Referencia (USD):</span>
-      <span>Ref. )HTML" + Util::escaparHtml(Ui::usd(totalUsd)) + R"HTML(</span>
-    </div>
-    <div class="fila">
-      <span>Equivalente ()HTML" + Util::escaparHtml(cfg.monedaLocal) + R"HTML():</span>
-      <span><strong>)HTML" + Util::escaparHtml(Ui::local(totalLocal, cfg.monedaLocal)) + R"HTML(</strong></span>
-    </div>
-    <div class="fila" style="color:#64748b;font-size:12px;">
-      <span>Tasa de referencia:</span>
-      <span>1 USD = )HTML" + Ui::numeroCorto(cfg.tasaCambio, 2) + " " + Util::escaparHtml(cfg.monedaLocal) + R"HTML(</span>
-    </div>
-  </div>
-</div>
-</body>
-</html>)HTML";
-
+        const std::string html = ReporteExport::generarCotizacionHtml(
+            actual_, lineas_, cli, cfg, tasaDoc, localDoc, mostrarPeso, logoTallerUri, logoClienteUri);
         const std::wstring rutaArchivo =
             Ui::carpetaExportaciones() + L"\\Cotizacion_Orden_" + std::to_wstring(actual_.id) + L".html";
-        FILE* f = _wfopen(rutaArchivo.c_str(), L"wb");
-        if (!f) throw NegocioException("No se pudo crear el archivo HTML en la carpeta exports.");
-        std::fwrite(html.data(), 1, html.size(), f);
-        std::fclose(f);
+        ReporteExport::escribirArchivoUtf8(rutaArchivo, html, false);
 
-        ShellExecuteW(hwnd_, L"open", rutaArchivo.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        HINSTANCE res = ShellExecuteW(hwnd_, L"open", rutaArchivo.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        if (reinterpret_cast<INT_PTR>(res) <= 32) {
+            ShellExecuteW(hwnd_, L"open", Ui::carpetaExportaciones().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
     });
 }
 
@@ -1703,68 +1643,12 @@ void OrdenesTab::copiarWhatsApp() {
         const Configuracion cfg = srv_.config.cargar();
         const std::optional<Cliente> cli = srv_.clientes.obtener(actual_.clienteId);
         const bool mostrarPeso = (SendMessageW(chkPesoFactura_, BM_GETCHECK, 0, 0) == BST_CHECKED);
-        const double totalUsd = actual_.precioEfectivoUsd();
-        const double totalLocal = Util::redondear(totalUsd * cfg.tasaCambio);
-        const bool hayFinalManual = actual_.precioFinalUsd > 0.0;
 
-        std::vector<double> subVenta(lineas_.size(), 0.0);
-        double sumaVenta = 0.0;
-        for (size_t i = 0; i < lineas_.size(); ++i) {
-            subVenta[i] = OrdenService::calcularSubtotalVentaLinea(
-                lineas_[i], actual_.horasImpresion, actual_.tarifaHoraUsd, actual_.margenPorcentaje, lineas_);
-            sumaVenta += subVenta[i];
-        }
+        double tasaDoc = 1.0, localDoc = 0.0;
+        obtenerTasaDocumento(actual_, cfg, tasaDoc, localDoc);
 
-        std::string txt = "*" + cfg.nombreTaller + "*\r\n";
-        txt += (actual_.estado == EstadoOrden::Entregado ? "*NOTA DE ENTREGA N° " : "*COTIZACIÓN 3D N° ") +
-               std::to_string(actual_.id) + "*\r\n";
-        txt += "Cliente: " + (cli ? cli->nombre : actual_.clienteNombre) + "\r\n";
-        txt += "Proyecto: *" + actual_.descripcion + "*\r\n";
-        if (!actual_.maquinaNombre.empty()) {
-            txt += "Máquina: " + actual_.maquinaNombre + "\r\n";
-        }
-        if (!actual_.notas.empty()) {
-            txt += "Detalle: " + actual_.notas + "\r\n";
-        }
-        txt += "\r\n*Desglose:*\r\n";
-
-        if (!lineas_.empty()) {
-            double acumulado = 0.0;
-            for (size_t i = 0; i < lineas_.size(); ++i) {
-                const DetalleOrden& d = lineas_[i];
-                const double cant = d.cantidad > 0 ? d.cantidad : 1.0;
-
-                double subtotalCliente = subVenta[i];
-                double unitarioCliente =
-                    d.precioManualUnitarioUsd > 0.0
-                        ? Util::redondear(d.precioManualUnitarioUsd)
-                        : Util::redondear(subtotalCliente / cant);
-                if (hayFinalManual && totalUsd > 0.0) {
-                    if (i + 1 == lineas_.size()) {
-                        subtotalCliente = std::max(0.0, Util::redondear(totalUsd - acumulado));
-                    } else if (sumaVenta > 0.0) {
-                        subtotalCliente = Util::redondear(totalUsd * (subVenta[i] / sumaVenta));
-                        acumulado += subtotalCliente;
-                    } else {
-                        subtotalCliente = Util::redondear(totalUsd / static_cast<double>(lineas_.size()));
-                        acumulado += subtotalCliente;
-                    }
-                    unitarioCliente = Util::redondear(subtotalCliente / cant);
-                }
-                const std::string nombrePieza = !d.descripcion.empty() ? d.descripcion : actual_.descripcion;
-                txt += "• " + Ui::numeroCorto(d.cantidad, 2) + "x " + nombrePieza;
-                if (mostrarPeso && d.tipoLinea == TipoLinea::Filamento) {
-                    txt += " (" + Ui::numeroCorto(d.gramosPieza + d.gramosPurgaSoporte, 1) + " g/u)";
-                }
-                txt += " — " + Ui::usd(unitarioCliente) + " c/u = *" + Ui::usd(subtotalCliente) + "*\r\n";
-            }
-        } else {
-            txt += "• 1x " + actual_.descripcion + " = *" + Ui::usd(totalUsd) + "*\r\n";
-        }
-
-        txt += "\r\n*TOTAL REF.: " + Ui::usd(totalUsd) + "*\r\n";
-        txt += "Equivalente: *" + Ui::local(totalLocal, cfg.monedaLocal) + "* (Tasa: " +
-               Ui::numeroCorto(cfg.tasaCambio, 2) + " " + cfg.monedaLocal + "/USD)";
+        const std::string txt = ReporteExport::generarResumenWhatsApp(
+            actual_, lineas_, cli, cfg, tasaDoc, localDoc, mostrarPeso);
 
         const std::wstring wTxt = Ui::w(txt);
         if (!OpenClipboard(hwnd_)) {
@@ -1778,7 +1662,9 @@ void OrdenesTab::copiarWhatsApp() {
             if (ptr) {
                 std::memcpy(ptr, wTxt.c_str(), bytes);
                 GlobalUnlock(hMem);
-                SetClipboardData(CF_UNICODETEXT, hMem);
+                if (!SetClipboardData(CF_UNICODETEXT, hMem)) {
+                    GlobalFree(hMem);
+                }
             } else {
                 GlobalFree(hMem);
             }

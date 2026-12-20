@@ -1,8 +1,9 @@
 // =============================================================================
-//  Pixel Studio - OrdenService.cpp  (Cotizado y Entregado con cobro directo)
+//  Acasia - OrdenService.cpp  (Cotizado y Entregado con cobro directo)
 // =============================================================================
 #include "OrdenService.h"
 
+#include <algorithm>
 #include <cmath>
 #include <map>
 
@@ -14,8 +15,8 @@ const char* const kSelectOrden =
     "SELECT o.id, o.cliente_id, c.nombre, o.descripcion, o.estado, o.fecha_creacion, "
     "COALESCE(o.fecha_entrega_estimada, ''), COALESCE(o.fecha_completada, ''), o.horas_impresion, "
     "o.tarifa_hora_usd, o.margen_porcentaje, o.costo_material_usd, o.costo_maquina_usd, o.costo_extras_usd, "
-    "o.costo_total_usd, o.precio_sugerido_usd, o.precio_final_usd, o.inventario_descontado, o.notas, "
-    "COALESCE(o.maquina_id, 0), COALESCE(mq.nombre, '') "
+    "o.costo_total_usd, o.precio_sugerido_usd, o.precio_final_usd, o.inventario_descontado, "
+    "o.notas, COALESCE(o.notas_internas, ''), COALESCE(o.maquina_id, 0), COALESCE(mq.nombre, '') "
     "FROM Ordenes o JOIN Clientes c ON c.id = o.cliente_id "
     "LEFT JOIN Maquinas mq ON mq.id = o.maquina_id ";
 
@@ -23,6 +24,48 @@ const char* const kSelectDetalle =
     "SELECT id, orden_id, tipo_linea, descripcion, COALESCE(filamento_id, 0), "
     "COALESCE(material_nombre, ''), gramos_pieza, gramos_purga_soporte, cantidad, costo_unitario_usd, "
     "subtotal_usd, COALESCE(precio_manual_usd, 0) FROM DetalleOrden ";
+
+// Firma canonica de demanda de filamento para decidir si una edicion requiere tocar inventario.
+std::map<std::string, double> firmaDemanda(const std::vector<DetalleOrden>& detalles) {
+    std::map<std::string, double> mapa;
+    for (const DetalleOrden& d : detalles) {
+        if (d.tipoLinea != TipoLinea::Filamento) continue;
+        const double g = Util::redondear(d.gramosTotales(), 4);
+        if (g <= 0.0) continue;
+        const std::string clave = std::to_string(d.filamentoId) + "|" +
+                                  Util::claveMaterialNormalizada(d.materialNombre);
+        mapa[clave] = Util::redondear(mapa[clave] + g, 4);
+    }
+    return mapa;
+}
+
+bool mismaDemanda(const std::vector<DetalleOrden>& a, const std::vector<DetalleOrden>& b) {
+    const auto fa = firmaDemanda(a);
+    const auto fb = firmaDemanda(b);
+    if (fa.size() != fb.size()) return false;
+    auto ia = fa.begin();
+    auto ib = fb.begin();
+    for (; ia != fa.end(); ++ia, ++ib) {
+        if (ia->first != ib->first) return false;
+        if (std::fabs(ia->second - ib->second) > 1e-4) return false;
+    }
+    return true;
+}
+
+struct DemandaMaterial {
+    Id filamentoRefId = 0;
+    std::string nombre;
+    std::string material;
+    std::string marca;
+    std::string color;
+    double gramos = 0.0;
+};
+
+std::string claveDemanda(const Filamento& f) {
+    return Util::claveMaterialNormalizada(f.material) + "\n" +
+           Util::claveMaterialNormalizada(f.marca) + "\n" +
+           Util::claveMaterialNormalizada(f.color);
+}
 
 }  // namespace
 
@@ -113,9 +156,9 @@ DetalleOrden OrdenService::crearLineaFilamento(Id filamentoId, const std::string
     d.gramosPieza = gramosPieza;
     d.gramosPurgaSoporte = gramosPurgaSoporte;
     d.cantidad = cantidad;
-    d.costoUnitarioUsd = f->precioVentaGramo;
+    d.costoUnitarioUsd = f->costoPorGramo;  // Costo real; el margen se aplica en la orden
     d.precioManualUnitarioUsd = precioManualUnitarioUsd;
-    normalizarLinea(d);
+    normalizarLinea(d, false);
     return d;
 }
 
@@ -123,30 +166,53 @@ DetalleOrden OrdenService::crearLineaServicio(const std::string& descripcion, do
                                               double cantidad, double precioManualUnitarioUsd) {
     DetalleOrden d;
     d.tipoLinea = TipoLinea::Servicio;
-    d.descripcion = descripcion;
+    d.descripcion = Util::recortar(descripcion);
+    if (d.descripcion.empty()) throw NegocioException("Describe el servicio extra (ej. lijado y pintura).");
+    if (!Util::esFinito(cantidad) || cantidad <= 0) {
+        throw NegocioException("La cantidad de cada línea debe ser mayor que cero.");
+    }
+    if (!Util::esFinito(costoUnitarioUsd) || costoUnitarioUsd < 0) {
+        throw NegocioException("El costo del servicio no puede ser negativo.");
+    }
+    if (!Util::esFinito(precioManualUnitarioUsd) || precioManualUnitarioUsd < 0) {
+        throw NegocioException("El precio unitario no puede ser negativo.");
+    }
     d.cantidad = cantidad;
     d.costoUnitarioUsd = costoUnitarioUsd;
+    d.precioManualUnitarioUsd = Util::redondear(precioManualUnitarioUsd, 4);
     d.subtotalUsd = Util::redondear(cantidad * costoUnitarioUsd, 4);
-    d.precioManualUnitarioUsd = precioManualUnitarioUsd;
     return d;
 }
 
-void OrdenService::normalizarLinea(DetalleOrden& d) {
+void OrdenService::normalizarLinea(DetalleOrden& d, bool verificarExistencia) {
     d.descripcion = Util::recortar(d.descripcion);
-    if (d.cantidad <= 0) throw NegocioException("La cantidad de cada linea debe ser mayor que cero.");
-    if (d.precioManualUnitarioUsd < 0) throw NegocioException("El precio unitario no puede ser negativo.");
+    if (!Util::esFinito(d.cantidad) || d.cantidad <= 0) {
+        throw NegocioException("La cantidad de cada línea debe ser mayor que cero.");
+    }
+    if (!Util::esFinito(d.precioManualUnitarioUsd) || d.precioManualUnitarioUsd < 0) {
+        throw NegocioException("El precio unitario no puede ser negativo.");
+    }
+    if (!Util::esFinito(d.costoUnitarioUsd)) {
+        throw NegocioException("El costo unitario no es un número válido.");
+    }
     d.precioManualUnitarioUsd = Util::redondear(d.precioManualUnitarioUsd, 4);
 
     if (d.tipoLinea == TipoLinea::Filamento) {
-        if (d.filamentoId <= 0) throw NegocioException("Selecciona la bobina de filamento de la linea.");
-        if (d.gramosPieza < 0 || d.gramosPurgaSoporte < 0) {
+        if (!Util::esFinito(d.gramosPieza) || !Util::esFinito(d.gramosPurgaSoporte) ||
+            d.gramosPieza < 0 || d.gramosPurgaSoporte < 0) {
             throw NegocioException("Los gramos no pueden ser negativos.");
         }
         if (d.gramosTotales() <= 0) throw NegocioException("Indica los gramos de la pieza.");
-        if (d.costoUnitarioUsd < 0 || Util::vacio(d.materialNombre)) {
+        if (d.filamentoId <= 0 && (verificarExistencia || Util::vacio(d.materialNombre))) {
+            throw NegocioException("Selecciona la bobina de filamento de la línea.");
+        }
+        if (verificarExistencia || d.costoUnitarioUsd < 0 || Util::vacio(d.materialNombre)) {
+            if (d.filamentoId <= 0) {
+                throw NegocioException("Selecciona la bobina de filamento de la línea.");
+            }
             auto f = inv_.obtenerFilamento(d.filamentoId);
-            if (!f) throw NegocioException("La bobina seleccionada no existe.");
-            if (d.costoUnitarioUsd < 0) d.costoUnitarioUsd = f->precioVentaGramo;
+            if (!f) throw NegocioException("La bobina seleccionada ya no existe.");
+            if (d.costoUnitarioUsd < 0) d.costoUnitarioUsd = f->costoPorGramo;
             if (Util::vacio(d.materialNombre)) d.materialNombre = f->nombreCompleto();
         }
         d.subtotalUsd = Util::redondear(d.gramosTotales() * d.costoUnitarioUsd, 4);
@@ -154,11 +220,12 @@ void OrdenService::normalizarLinea(DetalleOrden& d) {
         if (d.descripcion.empty()) throw NegocioException("Describe el servicio extra (ej. lijado y pintura).");
         if (d.costoUnitarioUsd < 0) throw NegocioException("Indica el costo del servicio.");
         d.filamentoId = 0;
+        d.materialNombre.clear();
         d.gramosPieza = 0;
         d.gramosPurgaSoporte = 0;
         d.subtotalUsd = Util::redondear(d.cantidad * d.costoUnitarioUsd, 4);
     } else {
-        throw NegocioException("Tipo de linea desconocido: " + d.tipoLinea);
+        throw NegocioException("Tipo de línea desconocido: " + d.tipoLinea);
     }
 }
 
@@ -183,8 +250,9 @@ Orden OrdenService::leerOrden(Statement& st) {
     o.precioFinalUsd = st.columnDouble(16);
     o.inventarioDescontado = st.columnInt(17) != 0;
     o.notas = st.columnText(18);
-    o.maquinaId = st.columnInt64(19);
-    o.maquinaNombre = st.columnText(20);
+    o.notasInternas = st.columnText(19);
+    o.maquinaId = st.columnInt64(20);
+    o.maquinaNombre = st.columnText(21);
     return o;
 }
 
@@ -212,6 +280,10 @@ std::optional<Orden> OrdenService::obtener(Id id) {
     return leerOrden(st);
 }
 
+std::optional<MovimientoCaja> OrdenService::obtenerCobroOrden(Id ordenId) {
+    return caja_.obtenerPorOrden(ordenId);
+}
+
 std::vector<DetalleOrden> OrdenService::obtenerDetalles(Id ordenId) {
     Statement st = db_.prepare(std::string(kSelectDetalle) + "WHERE orden_id = ?1 ORDER BY id;");
     st.bindInt64(1, ordenId);
@@ -220,30 +292,45 @@ std::vector<DetalleOrden> OrdenService::obtenerDetalles(Id ordenId) {
     return lista;
 }
 
-std::vector<Orden> OrdenService::listar(const std::string& estado, Id clienteId, const std::string& filtro) {
+std::vector<Orden> OrdenService::listar(const std::string& estado, Id clienteId,
+                                        const std::string& filtro, Id maquinaId) {
     Statement st = db_.prepare(
         std::string(kSelectOrden) +
         "WHERE (?1 = '' OR o.estado = ?1) AND (?2 = 0 OR o.cliente_id = ?2) "
+        "AND (?5 = 0 OR o.maquina_id = ?5) "
         "AND (?3 = '' OR o.descripcion LIKE ?4 ESCAPE '\\' OR c.nombre LIKE ?4 ESCAPE '\\') "
         "ORDER BY o.id DESC;");
     st.bindText(1, estado).bindInt64(2, clienteId);
     st.bindText(3, Util::recortar(filtro)).bindText(4, Util::patronLike(filtro));
+    st.bindInt64(5, maquinaId);
     std::vector<Orden> lista;
     while (st.step()) lista.push_back(leerOrden(st));
     return lista;
 }
 
-void OrdenService::validarCabecera(Orden& o, Id maquinaInactivaPermitida) {
+void OrdenService::validarCabecera(Orden& o, Id maquinaInactivaPermitida, Id clienteInactivoPermitido) {
     o.descripcion = Util::recortar(o.descripcion);
+    o.notas = Util::recortar(o.notas);
+    o.notasInternas = Util::recortar(o.notasInternas);
+    o.fechaEntregaEstimada = Util::recortar(o.fechaEntregaEstimada);
     if (o.descripcion.empty()) throw NegocioException("Describe el trabajo (ej. Soporte de monitor, 3 piezas).");
-    if (o.horasImpresion < 0) throw NegocioException("Las horas de impresion no pueden ser negativas.");
-    if (o.precioFinalUsd < 0) throw NegocioException("El precio final no puede ser negativo.");
+    if (!Util::esFinito(o.horasImpresion) || o.horasImpresion < 0) {
+        throw NegocioException("Las horas de impresión no pueden ser negativas.");
+    }
+    if (!Util::esFinito(o.precioFinalUsd) || o.precioFinalUsd < 0) {
+        throw NegocioException("El precio final no puede ser negativo.");
+    }
+    if (!Util::esFinito(o.tarifaHoraUsd) || !Util::esFinito(o.margenPorcentaje)) {
+        throw NegocioException("La tarifa por hora y el margen deben ser números válidos.");
+    }
 
     Statement st = db_.prepare("SELECT nombre, activo FROM Clientes WHERE id = ?1;");
     st.bindInt64(1, o.clienteId);
-    if (!st.step()) throw NegocioException("Selecciona un cliente valido.");
+    if (!st.step()) throw NegocioException("Selecciona un cliente válido.");
     o.clienteNombre = st.columnText(0);
-    if (st.columnInt(1) == 0) throw NegocioException("El cliente esta inactivo. Reactivalo para crearle ordenes.");
+    if (st.columnInt(1) == 0 && o.clienteId != clienteInactivoPermitido) {
+        throw NegocioException("El cliente está inactivo. Reactívalo para crearle órdenes.");
+    }
 
     // Maquina (opcional). Una maquina desactivada solo se conserva en ordenes que ya la tenian.
     double tarifaMaquina = -1.0;
@@ -264,7 +351,7 @@ void OrdenService::validarCabecera(Orden& o, Id maquinaInactivaPermitida) {
     if (o.tarifaHoraUsd < 0) o.tarifaHoraUsd = tarifaMaquina >= 0 ? tarifaMaquina : cfg.tarifaHoraMaquinaUsd;
     if (o.margenPorcentaje < 0) o.margenPorcentaje = cfg.margenDefectoPct;
     if (!o.fechaEntregaEstimada.empty() && !Util::fechaValida(db_, o.fechaEntregaEstimada)) {
-        throw NegocioException("La fecha de entrega estimada no es valida (usa AAAA-MM-DD).");
+        throw NegocioException("La fecha de entrega estimada no es válida (usa AAAA-MM-DD).");
     }
 }
 
@@ -297,79 +384,102 @@ void OrdenService::registrarIngresoOrden(const Orden& o) {
     m.concepto = "Orden #" + std::to_string(o.id) + " - " + o.descripcion + " (" + o.clienteNombre + ")";
     m.montoUsd = cobro;
     m.ordenId = o.id;
+    m.monedaPago = MonedaPago::Local;
     caja_.registrar(m);
 }
 
 std::vector<std::string> OrdenService::crearOrden(Orden& o, std::vector<DetalleOrden>& detalles) {
-    if (o.estado.empty()) o.estado = EstadoOrden::Cotizado;
-    if (o.estado != EstadoOrden::Cotizado && o.estado != EstadoOrden::Entregado) {
-        throw NegocioException("El estado de la orden debe ser Cotizado o Entregado.");
-    }
-    validarCabecera(o);
-    for (DetalleOrden& d : detalles) normalizarLinea(d);
-    Cotizacion c = calcularCotizacion(o.horasImpresion, o.tarifaHoraUsd, o.margenPorcentaje, detalles);
-
-    o.costoMaterialUsd = c.costoMaterialUsd;
-    o.costoMaquinaUsd = c.costoMaquinaUsd;
-    o.costoExtrasUsd = c.costoExtrasUsd;
-    o.costoTotalUsd = c.costoTotalUsd;
-    o.precioSugeridoUsd = c.precioSugeridoUsd;
-    o.precioFinalUsd = Util::redondear(o.precioFinalUsd);
-
     std::vector<std::string> avisos;
     Transaction tx(db_);
-
-    const bool entregarYa = (o.estado == EstadoOrden::Entregado);
-    if (entregarYa) {
-        std::vector<std::string> faltantes = calcularFaltantes(detalles);
-        if (!faltantes.empty()) {
-            std::string msg = "No hay filamento suficiente para entregar la orden:";
-            for (const std::string& f : faltantes) msg += "\n- " + f;
-            throw NegocioException(msg);
+    try {
+        if (o.estado.empty()) o.estado = EstadoOrden::Cotizado;
+        if (o.estado != EstadoOrden::Cotizado && o.estado != EstadoOrden::Entregado) {
+            throw NegocioException("El estado de la orden debe ser Cotizado o Entregado.");
         }
-    }
+        validarCabecera(o);
+        for (DetalleOrden& d : detalles) normalizarLinea(d, true);
+        Cotizacion c = calcularCotizacion(o.horasImpresion, o.tarifaHoraUsd, o.margenPorcentaje, detalles);
 
-    {
-        Statement st = db_.prepare(
-            "INSERT INTO Ordenes (cliente_id, descripcion, estado, fecha_entrega_estimada, fecha_completada, "
-            "horas_impresion, tarifa_hora_usd, margen_porcentaje, costo_material_usd, costo_maquina_usd, "
-            "costo_extras_usd, costo_total_usd, precio_sugerido_usd, precio_final_usd, inventario_descontado, notas, "
-            "maquina_id) "
-            "VALUES (?1, ?2, ?3, NULLIF(?4, ''), CASE WHEN ?3 = 'Entregado' THEN datetime('now','localtime') ELSE NULL END, "
-            "?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16);");
-        st.bindInt64(1, o.clienteId).bindText(2, o.descripcion).bindText(3, o.estado);
-        st.bindText(4, o.fechaEntregaEstimada).bindDouble(5, o.horasImpresion);
-        st.bindDouble(6, o.tarifaHoraUsd).bindDouble(7, o.margenPorcentaje);
-        st.bindDouble(8, o.costoMaterialUsd).bindDouble(9, o.costoMaquinaUsd).bindDouble(10, o.costoExtrasUsd);
-        st.bindDouble(11, o.costoTotalUsd).bindDouble(12, o.precioSugeridoUsd);
-        st.bindDouble(13, o.precioFinalUsd).bindInt(14, entregarYa ? 1 : 0).bindText(15, o.notas);
-        Util::bindId(st, 16, o.maquinaId);
-        st.execute();
-    }
-    o.id = db_.lastInsertId();
-    insertarDetalles(o.id, detalles);
+        o.costoMaterialUsd = c.costoMaterialUsd;
+        o.costoMaquinaUsd = c.costoMaquinaUsd;
+        o.costoExtrasUsd = c.costoExtrasUsd;
+        o.costoTotalUsd = c.costoTotalUsd;
+        o.precioSugeridoUsd = c.precioSugeridoUsd;
+        o.precioFinalUsd = Util::redondear(o.precioFinalUsd);
 
-    if (entregarYa) {
-        descontarInventario(o.id, detalles, avisos);
-        registrarIngresoOrden(o);
-        o.inventarioDescontado = true;
-    } else {
+        const bool entregarYa = (o.estado == EstadoOrden::Entregado);
+        if (entregarYa) {
+            std::vector<std::string> faltantes = calcularFaltantes(detalles);
+            if (!faltantes.empty()) {
+                std::string msg = "No hay filamento suficiente para entregar la orden:";
+                for (const std::string& f : faltantes) msg += "\n- " + f;
+                throw NegocioException(msg);
+            }
+        }
+
+        {
+            Statement st = db_.prepare(
+                "INSERT INTO Ordenes (cliente_id, descripcion, estado, fecha_entrega_estimada, fecha_completada, "
+                "horas_impresion, tarifa_hora_usd, margen_porcentaje, costo_material_usd, costo_maquina_usd, "
+                "costo_extras_usd, costo_total_usd, precio_sugerido_usd, precio_final_usd, inventario_descontado, "
+                "notas, notas_internas, maquina_id) "
+                "VALUES (?1, ?2, ?3, NULLIF(?4, ''), CASE WHEN ?3 = 'Entregado' THEN datetime('now','localtime') ELSE NULL END, "
+                "?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17);");
+            st.bindInt64(1, o.clienteId).bindText(2, o.descripcion).bindText(3, o.estado);
+            st.bindText(4, o.fechaEntregaEstimada).bindDouble(5, o.horasImpresion);
+            st.bindDouble(6, o.tarifaHoraUsd).bindDouble(7, o.margenPorcentaje);
+            st.bindDouble(8, o.costoMaterialUsd).bindDouble(9, o.costoMaquinaUsd).bindDouble(10, o.costoExtrasUsd);
+            st.bindDouble(11, o.costoTotalUsd).bindDouble(12, o.precioSugeridoUsd);
+            st.bindDouble(13, o.precioFinalUsd).bindInt(14, entregarYa ? 1 : 0)
+                .bindText(15, o.notas).bindText(16, o.notasInternas);
+            Util::bindId(st, 17, o.maquinaId);
+            st.execute();
+        }
+        o.id = db_.lastInsertId();
+        insertarDetalles(o.id, detalles);
+
+        if (entregarYa) {
+            descontarInventario(o.id, detalles, avisos);
+            registrarIngresoOrden(o);
+            o.inventarioDescontado = true;
+        } else {
+            o.inventarioDescontado = false;
+        }
+
+        tx.commit();
+        return avisos;
+    } catch (...) {
+        o.id = 0;
         o.inventarioDescontado = false;
+        for (DetalleOrden& d : detalles) {
+            d.id = 0;
+            d.ordenId = 0;
+        }
+        throw;
     }
-
-    tx.commit();
-    return avisos;
 }
 
-void OrdenService::actualizarOrden(Orden& o, std::vector<DetalleOrden>& detalles) {
+std::vector<std::string> OrdenService::actualizarOrden(Orden& o, std::vector<DetalleOrden>& detalles) {
+    std::vector<std::string> avisos;
+    Transaction tx(db_);
     auto actual = obtener(o.id);
     if (!actual) throw NegocioException("La orden no existe.");
-    validarCabecera(o, actual->maquinaId);
-    for (DetalleOrden& d : detalles) normalizarLinea(d);
+    const std::vector<DetalleOrden> detallesActuales = obtenerDetalles(o.id);
+
+    validarCabecera(o, actual->maquinaId, actual->clienteId);
+
+    const bool cambioInventario = actual->inventarioDescontado && !mismaDemanda(detallesActuales, detalles);
+    for (DetalleOrden& d : detalles) {
+        // Si es una orden ya entregada y la linea conserva una bobina historica eliminada sin cambios de demanda,
+        // permitir guardar notas/precio/maquina/cliente sin exigir que la bobina siga existiendo.
+        const bool permitirHistoricaNull =
+            actual->inventarioDescontado && !cambioInventario &&
+            d.tipoLinea == TipoLinea::Filamento && d.filamentoId <= 0 && !Util::vacio(d.materialNombre);
+        normalizarLinea(d, !permitirHistoricaNull);
+    }
     Cotizacion c = calcularCotizacion(o.horasImpresion, o.tarifaHoraUsd, o.margenPorcentaje, detalles);
 
-    Transaction tx(db_);
-    if (actual->inventarioDescontado) {
+    if (cambioInventario) {
         devolverInventario(o.id);
         std::vector<std::string> faltantes = calcularFaltantes(detalles);
         if (!faltantes.empty()) {
@@ -377,7 +487,6 @@ void OrdenService::actualizarOrden(Orden& o, std::vector<DetalleOrden>& detalles
             for (const std::string& f : faltantes) msg += "\n- " + f;
             throw NegocioException(msg);
         }
-        std::vector<std::string> avisos;
         descontarInventario(o.id, detalles, avisos);
     }
     {
@@ -385,13 +494,14 @@ void OrdenService::actualizarOrden(Orden& o, std::vector<DetalleOrden>& detalles
             "UPDATE Ordenes SET cliente_id = ?1, descripcion = ?2, fecha_entrega_estimada = NULLIF(?3, ''), "
             "horas_impresion = ?4, tarifa_hora_usd = ?5, margen_porcentaje = ?6, costo_material_usd = ?7, "
             "costo_maquina_usd = ?8, costo_extras_usd = ?9, costo_total_usd = ?10, precio_sugerido_usd = ?11, "
-            "precio_final_usd = ?12, notas = ?13, maquina_id = ?15 WHERE id = ?14;");
+            "precio_final_usd = ?12, notas = ?13, notas_internas = ?14, maquina_id = ?16 WHERE id = ?15;");
         st.bindInt64(1, o.clienteId).bindText(2, o.descripcion).bindText(3, o.fechaEntregaEstimada);
         st.bindDouble(4, o.horasImpresion).bindDouble(5, o.tarifaHoraUsd).bindDouble(6, o.margenPorcentaje);
         st.bindDouble(7, c.costoMaterialUsd).bindDouble(8, c.costoMaquinaUsd).bindDouble(9, c.costoExtrasUsd);
         st.bindDouble(10, c.costoTotalUsd).bindDouble(11, c.precioSugeridoUsd);
-        st.bindDouble(12, Util::redondear(o.precioFinalUsd)).bindText(13, o.notas).bindInt64(14, o.id);
-        Util::bindId(st, 15, o.maquinaId);
+        st.bindDouble(12, Util::redondear(o.precioFinalUsd))
+            .bindText(13, o.notas).bindText(14, o.notasInternas).bindInt64(15, o.id);
+        Util::bindId(st, 16, o.maquinaId);
         st.execute();
     }
     {
@@ -402,6 +512,7 @@ void OrdenService::actualizarOrden(Orden& o, std::vector<DetalleOrden>& detalles
     insertarDetalles(o.id, detalles);
 
     o.estado = actual->estado;
+    o.inventarioDescontado = actual->inventarioDescontado;
     o.costoMaterialUsd = c.costoMaterialUsd;
     o.costoMaquinaUsd = c.costoMaquinaUsd;
     o.costoExtrasUsd = c.costoExtrasUsd;
@@ -418,10 +529,18 @@ void OrdenService::actualizarOrden(Orden& o, std::vector<DetalleOrden>& detalles
                 "WHERE orden_id = ?3 AND tipo = 'Ingreso';");
             stCaja.bindText(1, concepto).bindDouble(2, cobro).bindInt64(3, o.id);
             stCaja.execute();
+            if (db_.changes() == 0) {
+                registrarIngresoOrden(o);
+            }
+        } else {
+            Statement stDel = db_.prepare("DELETE FROM MovimientosCaja WHERE orden_id = ?1 AND tipo = 'Ingreso';");
+            stDel.bindInt64(1, o.id);
+            stDel.execute();
         }
     }
 
     tx.commit();
+    return avisos;
 }
 
 void OrdenService::eliminar(Id ordenId) {
@@ -492,7 +611,7 @@ void OrdenService::devolverInventario(Id ordenId) {
     for (const auto& par : gramos) {
         Statement st = db_.prepare(
             "UPDATE InventarioFilamentos "
-            "SET peso_actual_g = MIN(peso_inicial_g, ROUND(peso_actual_g + ?1, 4)) "
+            "SET peso_actual_g = MIN(peso_inicial_g * 1.05, ROUND(peso_actual_g + ?1, 4)) "
             "WHERE id = ?2;");
         st.bindDouble(1, par.second).bindInt64(2, par.first);
         st.execute();
@@ -504,25 +623,6 @@ void OrdenService::devolverInventario(Id ordenId) {
         stDel.execute();
     }
 }
-
-namespace {
-
-struct DemandaMaterial {
-    Id filamentoRefId = 0;
-    std::string nombre;
-    std::string material;
-    std::string marca;
-    std::string color;
-    double gramos = 0.0;
-};
-
-std::string claveDemanda(const Filamento& f) {
-    return Util::claveMaterialNormalizada(f.material) + "\n" +
-           Util::claveMaterialNormalizada(f.marca) + "\n" +
-           Util::claveMaterialNormalizada(f.color);
-}
-
-}  // namespace
 
 std::vector<std::string> OrdenService::calcularFaltantes(const std::vector<DetalleOrden>& detalles) {
     std::vector<std::string> faltantes;
@@ -622,19 +722,20 @@ void OrdenService::descontarInventario(Id ordenId, const std::vector<DetalleOrde
 
         const std::vector<Filamento> activasMat = inv_.listarCoincidentes(dm.material, dm.marca, dm.color, true, false);
         double restanteMat = 0.0;
-        double umbralMat = 0.0;
+        double umbralMat = activasMat.empty() ? cfg_.cargar().umbralCriticoG : 0.0;
         for (const Filamento& b : activasMat) {
             restanteMat += b.pesoActualG;
             umbralMat = std::max(umbralMat, b.umbralCriticoG);
         }
-        if (umbralMat <= 0.0) umbralMat = cfg_.cargar().umbralCriticoG;
 
-        if (restanteMat <= 1e-6) {
-            avisos.push_back("El material " + dm.nombre + " se agoto por completo en el inventario.");
-        } else if (restanteMat < umbralMat) {
-            avisos.push_back("El material " + dm.nombre + " quedo en nivel critico: " +
-                             Util::formato(restanteMat, 1) + " g totales (umbral " +
-                             Util::formato(umbralMat, 0) + " g).");
+        if (umbralMat > 0.0) {
+            if (restanteMat <= 1e-6) {
+                avisos.push_back("El material " + dm.nombre + " se agotó por completo en el inventario.");
+            } else if (restanteMat < umbralMat) {
+                avisos.push_back("El material " + dm.nombre + " quedó en nivel crítico: " +
+                                 Util::formato(restanteMat, 1) + " g totales (umbral " +
+                                 Util::formato(umbralMat, 0) + " g).");
+            }
         }
     }
 }
@@ -645,19 +746,12 @@ std::vector<std::string> OrdenService::entregarOrden(Id ordenId) {
 
     auto o = obtener(ordenId);
     if (!o) throw NegocioException("La orden no existe.");
-    if (o->estado == EstadoOrden::Entregado) {
+    if (o->estado == EstadoOrden::Entregado || o->inventarioDescontado) {
         tx.commit();
         return avisos;
     }
 
-    std::vector<DetalleOrden> detalles = obtenerDetalles(ordenId);
-    std::vector<std::string> faltantes = calcularFaltantes(detalles);
-    if (!faltantes.empty()) {
-        std::string msg = "No hay filamento suficiente para entregar la orden:";
-        for (const std::string& f : faltantes) msg += "\n- " + f;
-        throw NegocioException(msg);
-    }
-
+    const std::vector<DetalleOrden> detalles = obtenerDetalles(ordenId);
     descontarInventario(ordenId, detalles, avisos);
     registrarIngresoOrden(*o);
 
@@ -684,6 +778,34 @@ void OrdenService::revertirACotizado(Id ordenId) {
 
     if (o->inventarioDescontado) {
         devolverInventario(ordenId);
+    }
+    // Si alguna linea quedo con filamento_id NULL (bobina historica eliminada), intentar
+    // re-enlazarla con una bobina activa equivalente por material_nombre para facilitar re-entrega.
+    {
+        const std::vector<DetalleOrden> dets = obtenerDetalles(ordenId);
+        std::vector<Filamento> activas;
+        bool cargadas = false;
+        for (const DetalleOrden& d : dets) {
+            if (d.tipoLinea != TipoLinea::Filamento || d.filamentoId > 0 || Util::vacio(d.materialNombre)) continue;
+            if (!cargadas) {
+                activas = inv_.listarFilamentos("", true, false);
+                cargadas = true;
+            }
+            const std::string claveBuscada = Util::claveMaterialNormalizada(d.materialNombre);
+            Id mejorId = 0;
+            double mejorPeso = -1.0;
+            for (const Filamento& f : activas) {
+                if (Util::claveMaterialNormalizada(f.nombreCompleto()) == claveBuscada && f.pesoActualG > mejorPeso) {
+                    mejorPeso = f.pesoActualG;
+                    mejorId = f.id;
+                }
+            }
+            if (mejorId > 0) {
+                Statement stUp = db_.prepare("UPDATE DetalleOrden SET filamento_id = ?1 WHERE id = ?2;");
+                stUp.bindInt64(1, mejorId).bindInt64(2, d.id);
+                stUp.execute();
+            }
+        }
     }
     {
         Statement stCaja = db_.prepare("DELETE FROM MovimientosCaja WHERE orden_id = ?1 AND tipo = 'Ingreso';");

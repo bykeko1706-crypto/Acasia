@@ -1,5 +1,5 @@
 // =============================================================================
-//  Pixel Studio - Servicios.h  (Simplificado)
+//  Acasia - Servicios.h  (Contenedor de servicios de negocio)
 // =============================================================================
 #pragma once
 

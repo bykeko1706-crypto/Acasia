@@ -1,5 +1,5 @@
 // =============================================================================
-//  Pixel Studio - ConfiguracionTab.h  (Configuración del Taller y Respaldos)
+//  Acasia - ConfiguracionTab.h  (Configuración del Taller y Respaldos)
 // =============================================================================
 #pragma once
 
@@ -11,8 +11,13 @@
 
 class ConfiguracionTab : public Pestana {
 public:
-    ConfiguracionTab(Servicios& servicios, std::wstring rutaBd, std::function<void()> alGuardarCallback = nullptr)
-        : Pestana(servicios), rutaBd_(std::move(rutaBd)), alGuardarCallback_(std::move(alGuardarCallback)) {}
+    ConfiguracionTab(Servicios& servicios, std::wstring rutaBd,
+                     std::function<void()> alGuardarCallback = nullptr,
+                     std::function<void()> alCambiarBdCallback = nullptr)
+        : Pestana(servicios),
+          rutaBd_(std::move(rutaBd)),
+          alGuardarCallback_(std::move(alGuardarCallback)),
+          alCambiarBdCallback_(std::move(alCambiarBdCallback)) {}
 
     const wchar_t* titulo() const override { return L"Configuración"; }
     void actualizar() override;
@@ -34,6 +39,7 @@ private:
 
     std::wstring rutaBd_;
     std::function<void()> alGuardarCallback_;
+    std::function<void()> alCambiarBdCallback_;
 
     RECT cardTaller_ = {};
     RECT cardCalculo_ = {};

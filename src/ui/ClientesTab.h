@@ -1,5 +1,5 @@
 // =============================================================================
-//  Pixel Studio - ClientesTab.h  (Directorio CRM e Historial de Clientes)
+//  Acasia - ClientesTab.h  (Directorio CRM e Historial de Clientes)
 // =============================================================================
 #pragma once
 
@@ -17,6 +17,13 @@ public:
 
     const wchar_t* titulo() const override { return L"Clientes"; }
     void actualizar() override;
+    void reiniciarEstado() override {
+        actual_ = Cliente();
+        logoPendienteOrigen_.clear();
+        quitarLogoPendiente_ = false;
+        cargarEnFormulario();
+        actualizar();
+    }
 
 protected:
     void alCrear() override;
@@ -76,6 +83,5 @@ private:
     std::wstring logoPendienteOrigen_;
     bool quitarLogoPendiente_ = false;
     bool cargando_ = false;
-    std::string simbolo_ = "Bs";
     std::function<void(Id)> alAbrirOrden_;
 };

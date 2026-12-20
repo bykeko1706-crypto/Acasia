@@ -1,5 +1,5 @@
 // =============================================================================
-//  Pixel Studio - ClienteService.cpp  (CRM simplificado)
+//  Acasia - ClienteService.cpp  (CRM simplificado)
 // =============================================================================
 #include "ClienteService.h"
 
@@ -31,16 +31,25 @@ void ClienteService::validar(Cliente& c, Id idActual) {
     c.documento = Util::recortar(c.documento);
     c.telefono = Util::recortar(c.telefono);
     c.correo = Util::recortar(c.correo);
+    c.notas = Util::recortar(c.notas);
+    c.logoRuta = Util::recortar(c.logoRuta);
     if (c.nombre.empty()) throw NegocioException("Indica el nombre o la empresa del cliente.");
-    if (!c.correo.empty() && c.correo.find('@') == std::string::npos) {
-        throw NegocioException("El correo no parece valido (falta el @).");
+    if (!c.correo.empty()) {
+        const size_t arroba = c.correo.find('@');
+        const bool sinEspacios = c.correo.find_first_of(" \t\r\n") == std::string::npos;
+        const bool dominioOk = (arroba != std::string::npos && arroba > 0 &&
+                                c.correo.find('.', arroba + 1) != std::string::npos &&
+                                arroba + 2 < c.correo.size() && c.correo.back() != '.');
+        if (!sinEspacios || !dominioOk) {
+            throw NegocioException("El correo no parece válido (ej. cliente@empresa.com).");
+        }
     }
     if (!c.documento.empty()) {
         Statement st = db_.prepare(
             "SELECT nombre FROM Clientes WHERE documento = ?1 COLLATE NOCASE AND id <> ?2;");
         st.bindText(1, c.documento).bindInt64(2, idActual);
         if (st.step()) {
-            throw NegocioException("Ya existe un cliente con la Cedula/RIF " + c.documento + " (" +
+            throw NegocioException("Ya existe un cliente con la Cédula/RIF " + c.documento + " (" +
                                    st.columnText(0) + ").");
         }
     }
@@ -103,8 +112,8 @@ void ClienteService::eliminar(Id id) {
         st.bindInt64(1, id);
         st.step();
         if (st.columnInt(0) > 0) {
-            throw NegocioException("Este cliente tiene ordenes en su historial y no se puede eliminar. "
-                                   "Desactivalo para ocultarlo de la lista.");
+            throw NegocioException("Este cliente tiene órdenes en su historial y no se puede eliminar. "
+                                   "Desactívalo para ocultarlo de la lista.");
         }
     }
     Statement st = db_.prepare("DELETE FROM Clientes WHERE id = ?1;");

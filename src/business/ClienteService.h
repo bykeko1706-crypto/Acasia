@@ -1,5 +1,5 @@
 // =============================================================================
-//  Pixel Studio - ClienteService.h  (CRM simplificado)
+//  Acasia - ClienteService.h  (CRM simplificado)
 // =============================================================================
 #pragma once
 

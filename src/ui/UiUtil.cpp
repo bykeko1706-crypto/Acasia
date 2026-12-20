@@ -89,8 +89,18 @@ LRESULT CALLBACK procBotonModerno(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             InvalidateRect(h, nullptr, FALSE);
             break;
         }
+        case WM_SETCURSOR:
+            if (IsWindowEnabled(h)) {
+                SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                return TRUE;
+            }
+            break;
         case WM_ENABLE:
-        case WM_SETTEXT: {
+        case WM_SETTEXT:
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONUP:
+        case WM_SETFOCUS:
+        case WM_KILLFOCUS: {
             LRESULT res = CallWindowProcW(orig, h, msg, wp, lp);
             InvalidateRect(h, nullptr, FALSE);
             return res;
@@ -103,8 +113,7 @@ LRESULT CALLBACK procBotonModerno(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             RECT rc;
             GetClientRect(h, &rc);
 
-            // Limpiar esquinas con el color de superficie
-            FillRect(dc, &rc, brochaSuperficie());
+            FillRect(dc, &rc, esEtiquetaEnTarjeta(h) ? brochaSuperficie() : brochaFondoPagina());
 
             const EstiloBoton estilo = static_cast<EstiloBoton>(
                 reinterpret_cast<INT_PTR>(GetPropW(h, kPropEstiloBoton)));
@@ -170,10 +179,23 @@ LRESULT CALLBACK procBotonModerno(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             DrawTextW(dc, buffer, -1, &rt, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
             SelectObject(dc, oldFn);
 
+            if (habilitado && GetFocus() == h) {
+                RECT rf = rc;
+                InflateRect(&rf, -px(3), -px(3));
+                HPEN penFocus = CreatePen(PS_DOT, 1, Color::SidebarActivo);
+                HGDIOBJ opF = SelectObject(dc, penFocus);
+                HGDIOBJ obF = SelectObject(dc, GetStockObject(NULL_BRUSH));
+                Rectangle(dc, rf.left, rf.top, rf.right, rf.bottom);
+                SelectObject(dc, obF);
+                SelectObject(dc, opF);
+                DeleteObject(penFocus);
+            }
+
             EndPaint(h, &ps);
             return 0;
         }
         case WM_NCDESTROY: {
+            RemovePropW(h, kPropEnTarjeta);
             RemovePropW(h, kPropEstiloBoton);
             RemovePropW(h, kPropHoverBoton);
             RemovePropW(h, kPropProcOriginal);
@@ -207,7 +229,9 @@ LRESULT CALLBACK procCasillaModerna(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_ENABLE:
         case WM_SETTEXT:
         case WM_LBUTTONUP:
-        case WM_KEYUP: {
+        case WM_KEYUP:
+        case WM_SETFOCUS:
+        case WM_KILLFOCUS: {
             LRESULT res = CallWindowProcW(orig, h, msg, wp, lp);
             InvalidateRect(h, nullptr, FALSE);
             return res;
@@ -264,13 +288,20 @@ LRESULT CALLBACK procCasillaModerna(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SetTextColor(dc, habilitado ? Color::TextoPrincipal : Color::TextoSecundario);
             HGDIOBJ oldFn = SelectObject(dc, fuente(Fuente::Normal));
             RECT rt = {rBox.right + px(7), rc.top, rc.right, rc.bottom};
-            DrawTextW(dc, buffer, -1, &rt, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextW(dc, buffer, -1, &rt, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
             SelectObject(dc, oldFn);
+
+            if (habilitado && GetFocus() == h) {
+                RECT rf = rBox;
+                InflateRect(&rf, px(1), px(1));
+                DrawFocusRect(dc, &rf);
+            }
 
             EndPaint(h, &ps);
             return 0;
         }
         case WM_NCDESTROY: {
+            RemovePropW(h, kPropEnTarjeta);
             RemovePropW(h, kPropHoverBoton);
             RemovePropW(h, kPropProcOriginal);
             break;
@@ -349,6 +380,10 @@ void inicializar() {
         ReleaseDC(nullptr, dc);
     }
     if (g_dpi < 96) g_dpi = 96;
+}
+
+std::string etiquetaTasaRef(const std::string& simbolo) {
+    return (simbolo == "Bs" || simbolo.empty()) ? std::string("Tasa BCV") : std::string("Tasa ref.");
 }
 
 void aplicarTemaOscuroVentana(HWND hwnd) {
@@ -490,6 +525,7 @@ struct GdiPlusApi {
         BOOL SuppressExternalCodecs;
     };
 
+    using FnShutdown = void(WINAPI*)(ULONG_PTR);
     using FnStartup = int(WINAPI*)(ULONG_PTR*, const StartupInputRaw*, void*);
     using FnLoadFromStream = int(WINAPI*)(IStream*, void**);
     using FnGetWidth = int(WINAPI*)(void*, UINT*);
@@ -502,6 +538,7 @@ struct GdiPlusApi {
     using FnDeleteGraphics = int(WINAPI*)(void*);
 
     FnStartup pStartup = nullptr;
+    FnShutdown pShutdown = nullptr;
     FnLoadFromStream pLoadFromStream = nullptr;
     FnGetWidth pGetWidth = nullptr;
     FnGetHeight pGetHeight = nullptr;
@@ -523,6 +560,8 @@ GdiPlusApi& apiGdiPlus() {
 
     api.pStartup = reinterpret_cast<GdiPlusApi::FnStartup>(
         reinterpret_cast<void*>(GetProcAddress(api.dll, "GdiplusStartup")));
+    api.pShutdown = reinterpret_cast<GdiPlusApi::FnShutdown>(
+        reinterpret_cast<void*>(GetProcAddress(api.dll, "GdiplusShutdown")));
     api.pLoadFromStream = reinterpret_cast<GdiPlusApi::FnLoadFromStream>(
         reinterpret_cast<void*>(GetProcAddress(api.dll, "GdipLoadImageFromStream")));
     api.pGetWidth = reinterpret_cast<GdiPlusApi::FnGetWidth>(
@@ -554,7 +593,106 @@ GdiPlusApi& apiGdiPlus() {
     return api;
 }
 
+void* obtenerImagenCacheada(const std::wstring& rutaCompleta) {
+    struct EntradaCache {
+        std::wstring ruta;
+        FILETIME mtime = {};
+        void* img = nullptr;
+    };
+    static std::vector<EntradaCache> cache;
+
+    if (rutaCompleta.empty()) {
+        // Sentinela para limpiar cache desde finalizar()
+        GdiPlusApi& api = apiGdiPlus();
+        if (api.listo) {
+            for (EntradaCache& e : cache) {
+                if (e.img) api.pDisposeImage(e.img);
+            }
+        }
+        cache.clear();
+        return nullptr;
+    }
+
+    WIN32_FILE_ATTRIBUTE_DATA fad = {};
+    if (!GetFileAttributesExW(rutaCompleta.c_str(), GetFileExInfoStandard, &fad)) {
+        return nullptr;
+    }
+
+    for (const EntradaCache& e : cache) {
+        if (_wcsicmp(e.ruta.c_str(), rutaCompleta.c_str()) == 0 &&
+            CompareFileTime(&e.mtime, &fad.ftLastWriteTime) == 0) {
+            return e.img;
+        }
+    }
+
+    GdiPlusApi& api = apiGdiPlus();
+    if (!api.listo) return nullptr;
+
+    std::vector<unsigned char> bytes;
+    if (!leerBytesArchivo(rutaCompleta, bytes) || detectarExtensionLogo(bytes).empty()) {
+        return nullptr;
+    }
+
+    void* img = nullptr;
+    HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes.size());
+    if (hMem) {
+        void* ptr = GlobalLock(hMem);
+        if (ptr) {
+            std::memcpy(ptr, bytes.data(), bytes.size());
+            GlobalUnlock(hMem);
+            IStream* stream = nullptr;
+            if (SUCCEEDED(CreateStreamOnHGlobal(hMem, TRUE, &stream)) && stream) {
+                if (api.pLoadFromStream(stream, &img) != 0) img = nullptr;
+                stream->Release();
+            } else {
+                GlobalFree(hMem);
+            }
+        } else {
+            GlobalFree(hMem);
+        }
+    }
+    if (!img) return nullptr;
+
+    // Reemplazar entrada previa con la misma ruta o limitar cache a 8 imagenes
+    for (EntradaCache& e : cache) {
+        if (_wcsicmp(e.ruta.c_str(), rutaCompleta.c_str()) == 0) {
+            if (e.img) api.pDisposeImage(e.img);
+            e.mtime = fad.ftLastWriteTime;
+            e.img = img;
+            return img;
+        }
+    }
+    if (cache.size() >= 8) {
+        if (cache.front().img) api.pDisposeImage(cache.front().img);
+        cache.erase(cache.begin());
+    }
+    cache.push_back({rutaCompleta, fad.ftLastWriteTime, img});
+    return img;
+}
+
 }  // namespace
+
+void finalizar() {
+    obtenerImagenCacheada(L"");
+    GdiPlusApi& api = apiGdiPlus();
+    if (api.listo && api.pShutdown) {
+        api.pShutdown(api.token);
+        api.listo = false;
+    }
+    if (api.dll) {
+        FreeLibrary(api.dll);
+        api.dll = nullptr;
+    }
+    for (HFONT& f : g_fuentes) {
+        if (f) {
+            DeleteObject(f);
+            f = nullptr;
+        }
+    }
+    if (g_brochaFondo) { DeleteObject(g_brochaFondo); g_brochaFondo = nullptr; }
+    if (g_brochaSuperficie) { DeleteObject(g_brochaSuperficie); g_brochaSuperficie = nullptr; }
+    if (g_brochaCampo) { DeleteObject(g_brochaCampo); g_brochaCampo = nullptr; }
+}
 
 bool seleccionarArchivoLogo(HWND padre, std::wstring& rutaOut) {
     wchar_t buffer[MAX_PATH] = L"";
@@ -645,49 +783,26 @@ void dibujarImagenAjustada(HDC dc, const RECT& r, const std::string& rutaRelativ
 
     bool dibujado = false;
     if (!Util::vacio(rutaRelativa)) {
-        std::vector<unsigned char> bytes;
-        if (leerBytesArchivo(resolverRutaRelativa(rutaRelativa), bytes) && !detectarExtensionLogo(bytes).empty()) {
-            GdiPlusApi& api = apiGdiPlus();
-            if (api.listo) {
-                HGLOBAL hMem = GlobalAlloc(GMEM_MOVEABLE, bytes.size());
-                if (hMem) {
-                    void* ptr = GlobalLock(hMem);
-                    if (ptr) {
-                        std::memcpy(ptr, bytes.data(), bytes.size());
-                        GlobalUnlock(hMem);
-                        IStream* stream = nullptr;
-                        if (SUCCEEDED(CreateStreamOnHGlobal(hMem, TRUE, &stream)) && stream) {
-                            void* img = nullptr;
-                            if (api.pLoadFromStream(stream, &img) == 0 && img) {
-                                UINT imgW = 0, imgH = 0;
-                                if (api.pGetWidth(img, &imgW) == 0 && api.pGetHeight(img, &imgH) == 0 &&
-                                    imgW > 0 && imgH > 0) {
-                                    void* gfx = nullptr;
-                                    if (api.pCreateFromHdc(dc, &gfx) == 0 && gfx) {
-                                        if (api.pSetInterp) api.pSetInterp(gfx, 7);
-                                        if (api.pSetSmooth) api.pSetSmooth(gfx, 4);
-                                        const int pad = px(4);
-                                        const int availW = std::max(1, wRect - pad * 2);
-                                        const int availH = std::max(1, hRect - pad * 2);
-                                        const double esc = std::min(static_cast<double>(availW) / imgW,
-                                                                    static_cast<double>(availH) / imgH);
-                                        const int dw = std::max(1, static_cast<int>(std::lround(imgW * esc)));
-                                        const int dh = std::max(1, static_cast<int>(std::lround(imgH * esc)));
-                                        const int dx = r.left + (wRect - dw) / 2;
-                                        const int dy = r.top + (hRect - dh) / 2;
-                                        dibujado = (api.pDrawImageRectI(gfx, img, dx, dy, dw, dh) == 0);
-                                        api.pDeleteGraphics(gfx);
-                                    }
-                                }
-                                api.pDisposeImage(img);
-                            }
-                            stream->Release();
-                        } else {
-                            GlobalFree(hMem);
-                        }
-                    } else {
-                        GlobalFree(hMem);
-                    }
+        GdiPlusApi& api = apiGdiPlus();
+        void* img = obtenerImagenCacheada(resolverRutaRelativa(rutaRelativa));
+        if (api.listo && img) {
+            UINT imgW = 0, imgH = 0;
+            if (api.pGetWidth(img, &imgW) == 0 && api.pGetHeight(img, &imgH) == 0 && imgW > 0 && imgH > 0) {
+                void* gfx = nullptr;
+                if (api.pCreateFromHdc(dc, &gfx) == 0 && gfx) {
+                    if (api.pSetInterp) api.pSetInterp(gfx, 7);
+                    if (api.pSetSmooth) api.pSetSmooth(gfx, 4);
+                    const int pad = px(4);
+                    const int availW = std::max(1, wRect - pad * 2);
+                    const int availH = std::max(1, hRect - pad * 2);
+                    const double esc = std::min(static_cast<double>(availW) / imgW,
+                                                static_cast<double>(availH) / imgH);
+                    const int dw = std::max(1, static_cast<int>(std::lround(imgW * esc)));
+                    const int dh = std::max(1, static_cast<int>(std::lround(imgH * esc)));
+                    const int dx = r.left + (wRect - dw) / 2;
+                    const int dy = r.top + (hRect - dh) / 2;
+                    dibujado = (api.pDrawImageRectI(gfx, img, dx, dy, dw, dh) == 0);
+                    api.pDeleteGraphics(gfx);
                 }
             }
         }
@@ -868,28 +983,28 @@ HWND campoTexto(HWND padre, int id, bool multilinea) {
     return h;
 }
 
-HWND boton(HWND padre, int id, const wchar_t* texto, EstiloBoton estilo) {
+HWND boton(HWND padre, int id, const wchar_t* texto, EstiloBoton estilo, bool enTarjeta) {
     HWND h = crearControl(L"BUTTON", texto, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, padre, id);
     if (h) {
+        if (enTarjeta) SetPropW(h, kPropEnTarjeta, reinterpret_cast<HANDLE>(1));
         SetPropW(h, kPropEstiloBoton, reinterpret_cast<HANDLE>(static_cast<INT_PTR>(estilo)));
         WNDPROC orig = reinterpret_cast<WNDPROC>(
             SetWindowLongPtrW(h, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&procBotonModerno)));
         SetPropW(h, kPropProcOriginal, reinterpret_cast<HANDLE>(orig));
-        SetCursor(LoadCursorW(nullptr, IDC_HAND));
     }
     return h;
 }
 
-HWND botonPrimario(HWND padre, int id, const wchar_t* texto) {
-    return boton(padre, id, texto, EstiloBoton::Primario);
+HWND botonPrimario(HWND padre, int id, const wchar_t* texto, bool enTarjeta) {
+    return boton(padre, id, texto, EstiloBoton::Primario, enTarjeta);
 }
 
-HWND botonExito(HWND padre, int id, const wchar_t* texto) {
-    return boton(padre, id, texto, EstiloBoton::Exito);
+HWND botonExito(HWND padre, int id, const wchar_t* texto, bool enTarjeta) {
+    return boton(padre, id, texto, EstiloBoton::Exito, enTarjeta);
 }
 
-HWND botonPeligro(HWND padre, int id, const wchar_t* texto) {
-    return boton(padre, id, texto, EstiloBoton::Peligro);
+HWND botonPeligro(HWND padre, int id, const wchar_t* texto, bool enTarjeta) {
+    return boton(padre, id, texto, EstiloBoton::Peligro, enTarjeta);
 }
 
 HWND casilla(HWND padre, int id, const wchar_t* texto, bool enTarjeta) {

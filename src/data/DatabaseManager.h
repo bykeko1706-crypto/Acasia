@@ -1,5 +1,5 @@
 // =============================================================================
-//  Pixel Studio - DatabaseManager.h  (Capa de datos simplificada)
+//  Acasia - DatabaseManager.h  (Capa de datos SQLite3)
 // =============================================================================
 #pragma once
 
@@ -72,6 +72,9 @@ public:
     void close();
     bool isOpen() const { return db_ != nullptr; }
 
+    void backupTo(const std::string& rutaDestinoUtf8);
+    static bool validarArchivoRespaldo(const std::string& rutaUtf8, std::string& motivoError);
+
     void execute(const std::string& sql);
     Statement prepare(const std::string& sql);
 
@@ -120,7 +123,15 @@ public:
     Transaction(const Transaction&) = delete;
     Transaction& operator=(const Transaction&) = delete;
 
-    void commit()   { db_.commit();   activa_ = false; }
+    void commit()   {
+        try {
+            db_.commit();
+            activa_ = false;
+        } catch (...) {
+            activa_ = (db_.transactionDepth() > 0);
+            throw;
+        }
+    }
     void rollback() { db_.rollback(); activa_ = false; }
 
 private:

@@ -1,8 +1,10 @@
 // =============================================================================
-//  Pixel Studio - InventarioTab.h  (Gestión de Bobinas y Costos 3D)
+//  Acasia - InventarioTab.h  (Gestión de Bobinas y Costos 3D)
 // =============================================================================
 #pragma once
 
+#include <set>
+#include <string>
 #include <vector>
 
 #include "Entidades.h"
@@ -14,6 +16,11 @@ public:
 
     const wchar_t* titulo() const override { return L"Inventario 3D"; }
     void actualizar() override;
+    void reiniciarEstado() override {
+        filActual_ = Filamento();
+        cargarFilamentoEnFormulario();
+        actualizar();
+    }
 
 protected:
     void alCrear() override;
@@ -75,6 +82,8 @@ private:
     HWND btnEliminarF_ = nullptr;
 
     std::vector<Filamento> filamentos_;
+    std::set<std::string> materialesCriticos_;
+    std::set<std::string> materialesAgotados_;
     Filamento filActual_;
     bool cargando_ = false;
     bool sincronizandoCosto_ = false;

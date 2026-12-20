@@ -1,9 +1,10 @@
 // =============================================================================
-//  Pixel Studio - tests/test_database.cpp
-//  Pruebas de la base de datos (esquema simplificado v2). No es parte de la app.
+//  Acasia - tests/test_database.cpp
+//  Pruebas de la base de datos (esquema v3). No es parte de la app.
 //  Compilar y ejecutar con:  compile.bat test
 // =============================================================================
 #include <cstdio>
+#include <fstream>
 #include <iostream>
 #include <string>
 
@@ -39,7 +40,7 @@ int main() {
         for (const char* t : tablas) verificar(existeTabla(db, t), std::string("Tabla ") + t);
         verificar(!existeTabla(db, "Insumos") && !existeTabla(db, "Facturas") && !existeTabla(db, "Pagos"),
                   "Ya no existen Insumos / Facturas / Pagos");
-        verificar(db.schemaVersion() == 2, "Version de esquema = 2");
+        verificar(db.schemaVersion() == 3, "Version de esquema = 3");
         verificar(contar(db, "SELECT COUNT(*) FROM Clientes;") == 0, "Se puede consultar Clientes (era el error)");
         verificar(contar(db, "SELECT COUNT(*) FROM vw_resumen_clientes;") == 0, "Vista vw_resumen_clientes funciona");
         verificar(db.getConfig("nombre_taller") == "Acasia", "Configuracion: nombre_taller");
@@ -58,8 +59,40 @@ int main() {
         catch (const DatabaseException&) { estadoMalo = true; }
         verificar(estadoMalo, "Solo se aceptan los estados Cotizado y Entregado");
 
+        bool checkNegOrden = false;
+        try { db.execute("INSERT INTO Ordenes (cliente_id, descripcion, costo_total_usd) VALUES (1, 'neg', -5);"); }
+        catch (const DatabaseException&) { checkNegOrden = true; }
+        verificar(checkNegOrden, "CHECK rechaza costo_total_usd negativo en Ordenes");
+
+        bool checkNegCaja = false;
+        try { db.execute("INSERT INTO MovimientosCaja (tipo, monto_usd, monto_local) VALUES ('Ingreso', 10, -40);"); }
+        catch (const DatabaseException&) { checkNegCaja = true; }
+        verificar(checkNegCaja, "CHECK rechaza monto_local negativo en MovimientosCaja");
+
+        db.execute("INSERT INTO Ordenes (cliente_id, descripcion, notas, notas_internas) VALUES (1, 'Con notas', 'Pub', 'Priv');");
+        verificar(contar(db, "SELECT COUNT(*) FROM Ordenes WHERE notas='Pub' AND notas_internas='Priv';") == 1,
+                  "Columna notas_internas operativa en Ordenes");
+
         { Transaction tx(db); db.execute("INSERT INTO Clientes (nombre) VALUES ('Temporal');"); }
         verificar(contar(db, "SELECT COUNT(*) FROM Clientes;") == 1, "Rollback automatico sin commit");
+
+        // ---------- Respaldo en caliente y validacion ----------
+        const char* rutaBak = "test_backup_v3.db";
+        const char* rutaCorrupto = "test_corrupto.db";
+        std::remove(rutaBak);
+        std::remove(rutaCorrupto);
+        db.backupTo(rutaBak);
+        std::string errVal;
+        verificar(DatabaseManager::validarArchivoRespaldo(rutaBak, errVal),
+                  "backupTo + validarArchivoRespaldo aceptan respaldo valido");
+        {
+            std::ofstream out(rutaCorrupto, std::ios::binary);
+            out << "esto no es una base sqlite valida";
+        }
+        verificar(!DatabaseManager::validarArchivoRespaldo(rutaCorrupto, errVal) && !errVal.empty(),
+                  "validarArchivoRespaldo rechaza archivo corrupto con motivo");
+        std::remove(rutaBak);
+        std::remove(rutaCorrupto);
         db.close();
 
         // ---------- Migracion desde la version 1 ----------
@@ -123,22 +156,26 @@ INSERT INTO MovimientosCaja (tipo, categoria, monto_usd, filamento_id) VALUES ('
             sqlite3_close(raw);
         }
         db.open(ruta);
-        verificar(db.schemaVersion() == 2, "Migracion: version pasa a 2");
+        verificar(db.schemaVersion() == 3, "Migracion v1->v3: version pasa a 3");
         verificar(contar(db, "SELECT COUNT(*) FROM Clientes;") == 2, "Migracion: conserva los clientes");
         verificar(contar(db, "SELECT COUNT(*) FROM InventarioFilamentos;") == 1, "Migracion: conserva las bobinas");
-        verificar(contar(db, "SELECT CAST(ROUND(precio_venta_gramo*1000) AS INT) FROM InventarioFilamentos;") == 32,
-                  "Migracion: precio de venta = costo + 60%");
+        verificar(contar(db, "SELECT CAST(ROUND(precio_venta_gramo*1000) AS INT) FROM InventarioFilamentos;") == 20,
+                  "Migracion v1->v3: precio_venta_gramo = costo_por_gramo (sin sobreprecio oculto)");
         verificar(contar(db, "SELECT COUNT(*) FROM Ordenes;") == 4, "Migracion: la orden Cancelada se descarta (quedan 4)");
         verificar(contar(db, "SELECT COUNT(*) FROM Ordenes WHERE estado='Entregado';") == 2,
                   "Migracion: Entregado + Imprimiendo(ya descontado) -> Entregado");
         verificar(contar(db, "SELECT COUNT(*) FROM Ordenes WHERE estado='Cotizado';") == 2,
                   "Migracion: Cotizado y En Cola -> Cotizado");
+        verificar(contar(db, "SELECT COUNT(*) FROM Ordenes WHERE estado='Entregado' AND (fecha_completada IS NULL OR fecha_completada='');") == 0,
+                  "Migracion v1->v3: rellena fecha_completada en ordenes entregadas");
         verificar(contar(db, "SELECT COUNT(*) FROM DetalleOrden WHERE tipo_linea='Servicio';") == 1,
                   "Migracion: linea de insumo pasa a servicio");
         verificar(contar(db, "SELECT COUNT(*) FROM DetalleOrden;") == 3, "Migracion: detalles de la orden cancelada se descartan");
         verificar(contar(db, "SELECT COUNT(*) FROM MovimientosCaja;") == 2, "Migracion: conserva todos los movimientos de caja");
         verificar(contar(db, "SELECT orden_id FROM MovimientosCaja WHERE tipo='Ingreso';") == 4,
                   "Migracion: el ingreso queda ligado a su orden");
+        verificar(contar(db, "SELECT COUNT(*) FROM MovimientosCaja WHERE categoria='Compra filamento' AND es_compra_inventario=1;") == 1,
+                  "Migracion v1->v3: marca es_compra_inventario=1 en compras de filamento");
         verificar(contar(db, "SELECT COUNT(*) FROM pragma_foreign_key_check;") == 0, "Migracion: sin claves foraneas rotas");
         verificar(existeTabla(db, "MermasFilamento"), "Migracion: tabla MermasFilamento creada");
         verificar(existeTabla(db, "ConsumoFilamentoOrden"), "Migracion: tabla ConsumoFilamentoOrden creada");
@@ -155,7 +192,7 @@ INSERT INTO MovimientosCaja (tipo, categoria, monto_usd, filamento_id) VALUES ('
         std::remove("test_migracion_v1.db-wal");
         std::remove("test_migracion_v1.db-shm");
 
-        // ---------- Migracion desde v1.2 (ON DELETE RESTRICT sin material_nombre) ----------
+        // ---------- Migracion desde v2 (ON DELETE RESTRICT sin material_nombre) ----------
         const char* rutaOldMat = "test_migracion_mat.db";
         std::remove(rutaOldMat);
         std::remove("test_migracion_mat.db-wal");
@@ -213,11 +250,19 @@ INSERT INTO ConsumoFilamentoOrden (orden_id, filamento_id, gramos_usados, costo_
             sqlite3_close(raw);
         }
         db.open(rutaOldMat);
+        verificar(db.schemaVersion() == 3, "Migracion v2->v3: version pasa a 3");
         db.execute("DELETE FROM InventarioFilamentos WHERE id = 1;");
         verificar(contar(db, "SELECT COUNT(*) FROM DetalleOrden WHERE filamento_id IS NULL AND material_nombre = 'PLA Negro (Kingroon)';") == 1,
                   "Migracion material: DetalleOrden pasa a ON DELETE SET NULL y conserva material_nombre");
         verificar(contar(db, "SELECT COUNT(*) FROM ConsumoFilamentoOrden WHERE filamento_id IS NULL AND material_nombre = 'PLA Negro (Kingroon)';") == 1,
                   "Migracion material: ConsumoFilamentoOrden pasa a ON DELETE SET NULL y conserva material_nombre");
+        db.execute("UPDATE Ordenes SET notas_internas = 'ok' WHERE id = 1;");
+        verificar(contar(db, "SELECT COUNT(*) FROM Ordenes WHERE notas_internas = 'ok';") == 1,
+                  "Migracion v2->v3: agrega notas_internas a Ordenes");
+        verificar(contar(db, "SELECT COUNT(*) FROM pragma_table_info('MovimientosCaja') WHERE name IN ('moneda_pago','es_compra_inventario','tasa_bcv_ref');") == 3,
+                  "Migracion v2->v3: agrega columnas de billetera/inventario/tasa a MovimientosCaja");
+        verificar(contar(db, "SELECT COUNT(*) FROM pragma_table_info('MermasFilamento') WHERE name='maquina_nombre';") == 1,
+                  "Migracion v2->v3: agrega maquina_nombre a MermasFilamento");
         db.close();
         std::remove(rutaOldMat);
         std::remove("test_migracion_mat.db-wal");

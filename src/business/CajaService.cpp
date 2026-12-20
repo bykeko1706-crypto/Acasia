@@ -1,10 +1,12 @@
 // =============================================================================
-//  Pixel Studio - CajaService.cpp  (Flujo de caja)
+//  Acasia - CajaService.cpp  (Flujo de caja multimoneda)
 // =============================================================================
 #include "CajaService.h"
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <map>
 
 #include "Util.h"
 
@@ -12,7 +14,7 @@ namespace {
 
 const char* const kColumnas =
     "id, fecha, tipo, categoria, concepto, monto_usd, tasa_cambio, monto_local, "
-    "orden_id, filamento_id, notas";
+    "orden_id, filamento_id, moneda_pago, es_compra_inventario, tasa_bcv_ref, notas";
 
 bool formatoAnioMes(const std::string& s) {
     if (s.size() != 7 || s[4] != '-') return false;
@@ -26,6 +28,12 @@ bool formatoAnioMes(const std::string& s) {
 
 }  // namespace
 
+bool CajaService::esMonedaPagoValida(const std::string& monedaPago) {
+    return monedaPago == MonedaPago::Local ||
+           monedaPago == MonedaPago::USDT ||
+           monedaPago == MonedaPago::UsdFisico;
+}
+
 MovimientoCaja CajaService::leer(Statement& st) {
     MovimientoCaja m;
     m.id = st.columnInt64(0);
@@ -38,7 +46,11 @@ MovimientoCaja CajaService::leer(Statement& st) {
     m.montoLocal = st.columnDouble(7);
     m.ordenId = st.columnIsNull(8) ? 0 : st.columnInt64(8);
     m.filamentoId = st.columnIsNull(9) ? 0 : st.columnInt64(9);
-    m.notas = st.columnText(10);
+    m.monedaPago = st.columnText(10);
+    if (!esMonedaPagoValida(m.monedaPago)) m.monedaPago = MonedaPago::Local;
+    m.esCompraInventario = st.columnInt(11) != 0;
+    m.tasaBcvRef = st.columnDouble(12);
+    m.notas = st.columnText(13);
     return m;
 }
 
@@ -46,28 +58,53 @@ Id CajaService::registrar(MovimientoCaja& m) {
     if (m.tipo != TipoMovimiento::Ingreso && m.tipo != TipoMovimiento::Egreso) {
         throw NegocioException("El tipo de movimiento debe ser Ingreso o Egreso.");
     }
+    if (!Util::esFinito(m.montoUsd) || !Util::esFinito(m.tasaCambio) ||
+        !Util::esFinito(m.montoLocal) || !Util::esFinito(m.tasaBcvRef)) {
+        throw NegocioException("Los montos y tasas deben ser números válidos.");
+    }
     m.montoUsd = Util::redondear(m.montoUsd);
     if (m.montoUsd <= 0) throw NegocioException("El monto del movimiento debe ser mayor que cero.");
+
     m.categoria = Util::recortar(m.categoria);
     if (m.categoria.empty()) m.categoria = "General";
     m.concepto = Util::recortar(m.concepto);
+    m.notas = Util::recortar(m.notas);
     m.fecha = Util::recortar(m.fecha);
     if (!m.fecha.empty() && !Util::fechaValida(db_, m.fecha)) {
-        throw NegocioException("La fecha '" + m.fecha + "' no es valida (usa AAAA-MM-DD).");
+        throw NegocioException("La fecha '" + m.fecha + "' no es válida (usa AAAA-MM-DD).");
     }
+
+    const bool esDivisa = esCompraDivisa(m.categoria);
+    if (esDivisa && m.tipo != TipoMovimiento::Ingreso) {
+        throw NegocioException("Una compra de divisas debe registrarse como operación de cambio (Ingreso de USD).");
+    }
+    if (!esMonedaPagoValida(m.monedaPago)) m.monedaPago = MonedaPago::Local;
+    if (esDivisa) {
+        m.monedaPago = MonedaPago::Local;
+        m.esCompraInventario = false;
+        if (m.tasaBcvRef <= 0.0) m.tasaBcvRef = cfg_.tasaCambio();
+    } else if (m.tipo == TipoMovimiento::Egreso && (m.filamentoId > 0 || m.categoria == "Compra filamento")) {
+        m.esCompraInventario = true;
+    }
+
     if (m.tasaCambio <= 0) m.tasaCambio = cfg_.tasaCambio();
-    if (m.montoLocal <= 0) m.montoLocal = Util::redondear(m.montoUsd * m.tasaCambio);
+    if (m.montoLocal < 0) throw NegocioException("El monto local no puede ser negativo.");
+    if (m.montoLocal == 0) m.montoLocal = Util::redondear(m.montoUsd * m.tasaCambio);
+    else m.montoLocal = Util::redondear(m.montoLocal);
 
     Statement st = db_.prepare(
         "INSERT INTO MovimientosCaja (fecha, tipo, categoria, concepto, monto_usd, tasa_cambio, monto_local, "
-        "orden_id, filamento_id, notas) "
+        "orden_id, filamento_id, moneda_pago, es_compra_inventario, tasa_bcv_ref, notas) "
         "VALUES (COALESCE(NULLIF(?1,''), datetime('now','localtime')), ?2, ?3, ?4, ?5, ?6, ?7, "
-        "?8, ?9, ?10);");
+        "?8, ?9, ?10, ?11, ?12, ?13);");
     st.bindText(1, m.fecha).bindText(2, m.tipo).bindText(3, m.categoria).bindText(4, m.concepto);
     st.bindDouble(5, m.montoUsd).bindDouble(6, m.tasaCambio).bindDouble(7, m.montoLocal);
     Util::bindId(st, 8, m.ordenId);
     Util::bindId(st, 9, m.filamentoId);
-    st.bindText(10, m.notas);
+    st.bindText(10, m.monedaPago)
+        .bindInt(11, m.esCompraInventario ? 1 : 0)
+        .bindDouble(12, std::max(0.0, m.tasaBcvRef))
+        .bindText(13, m.notas);
     st.execute();
     m.id = db_.lastInsertId();
     return m.id;
@@ -75,18 +112,23 @@ Id CajaService::registrar(MovimientoCaja& m) {
 
 Id CajaService::registrarSimple(const char* tipo, const std::string& categoria, const std::string& concepto,
                                 double monto, Moneda moneda, const std::string& notas,
-                                const std::string& fecha) {
-    if (monto <= 0) throw NegocioException("El monto debe ser mayor que cero.");
+                                const std::string& fecha, const std::string& monedaPago) {
+    if (!Util::esFinito(monto) || monto <= 0) throw NegocioException("El monto debe ser mayor que cero.");
     MovimientoCaja m;
     m.tipo = tipo;
     m.categoria = categoria;
     m.concepto = concepto;
     m.notas = notas;
     m.fecha = fecha;
+    m.monedaPago = esMonedaPagoValida(monedaPago) ? monedaPago : MonedaPago::Local;
     m.tasaCambio = cfg_.tasaCambio();
     if (moneda == Moneda::Local) {
+        m.monedaPago = MonedaPago::Local;
         m.montoLocal = Util::redondear(monto);
         m.montoUsd = Util::redondear(monto / m.tasaCambio);
+        if (m.montoUsd <= 0.0) {
+            throw NegocioException("El monto en moneda local es demasiado pequeño para la tasa actual (equivale a $0.00).");
+        }
     } else {
         m.montoUsd = monto;
     }
@@ -94,13 +136,15 @@ Id CajaService::registrarSimple(const char* tipo, const std::string& categoria, 
 }
 
 Id CajaService::registrarIngreso(const std::string& categoria, const std::string& concepto, double monto,
-                                 Moneda moneda, const std::string& notas, const std::string& fecha) {
-    return registrarSimple(TipoMovimiento::Ingreso, categoria, concepto, monto, moneda, notas, fecha);
+                                 Moneda moneda, const std::string& notas, const std::string& fecha,
+                                 const std::string& monedaPago) {
+    return registrarSimple(TipoMovimiento::Ingreso, categoria, concepto, monto, moneda, notas, fecha, monedaPago);
 }
 
 Id CajaService::registrarEgreso(const std::string& categoria, const std::string& concepto, double monto,
-                                Moneda moneda, const std::string& notas, const std::string& fecha) {
-    return registrarSimple(TipoMovimiento::Egreso, categoria, concepto, monto, moneda, notas, fecha);
+                                Moneda moneda, const std::string& notas, const std::string& fecha,
+                                const std::string& monedaPago) {
+    return registrarSimple(TipoMovimiento::Egreso, categoria, concepto, monto, moneda, notas, fecha, monedaPago);
 }
 
 bool CajaService::esCompraDivisa(const std::string& categoria) {
@@ -109,10 +153,10 @@ bool CajaService::esCompraDivisa(const std::string& categoria) {
 
 Id CajaService::registrarCompraDivisa(const std::string& destino, double montoUsdComprado, double tasaCompra,
                                       const std::string& notas, const std::string& fecha) {
-    if (montoUsdComprado <= 0.0) {
+    if (!Util::esFinito(montoUsdComprado) || montoUsdComprado <= 0.0) {
         throw NegocioException("La cantidad de dólares comprados debe ser mayor que cero.");
     }
-    if (tasaCompra <= 0.0) {
+    if (!Util::esFinito(tasaCompra) || tasaCompra <= 0.0) {
         throw NegocioException("La tasa de compra debe ser mayor que cero.");
     }
 
@@ -126,8 +170,13 @@ Id CajaService::registrarCompraDivisa(const std::string& destino, double montoUs
     m.tipo = TipoMovimiento::Ingreso;
     m.categoria = categoria;
     m.montoUsd = Util::redondear(montoUsdComprado);
-    m.tasaCambio = Util::redondear(tasaCompra);
+    m.tasaCambio = Util::redondear(tasaCompra, 4);
+    if (m.tasaCambio <= 0.0) {
+        throw NegocioException("La tasa de compra es demasiado pequeña.");
+    }
     m.montoLocal = Util::redondear(m.montoUsd * m.tasaCambio);
+    m.tasaBcvRef = cfg.tasaCambio > 0.0 ? cfg.tasaCambio : 1.0;
+    m.monedaPago = MonedaPago::Local;
     m.fecha = fecha;
     m.notas = Util::recortar(notas);
 
@@ -148,8 +197,27 @@ std::optional<MovimientoCaja> CajaService::obtener(Id id) {
     return leer(st);
 }
 
+std::optional<MovimientoCaja> CajaService::obtenerPorOrden(Id ordenId) {
+    Statement st = db_.prepare(std::string("SELECT ") + kColumnas +
+                               " FROM MovimientosCaja WHERE orden_id = ?1 AND tipo = 'Ingreso' ORDER BY id DESC LIMIT 1;");
+    st.bindInt64(1, ordenId);
+    if (!st.step()) return std::nullopt;
+    return leer(st);
+}
+
 std::vector<MovimientoCaja> CajaService::listar(const std::string& desde, const std::string& hasta,
                                                 const std::string& tipo, const std::string& categoria) {
+    const std::string d = Util::recortar(desde);
+    const std::string h = Util::recortar(hasta);
+    if (!d.empty() && !Util::fechaValida(db_, d)) {
+        throw NegocioException("La fecha inicial '" + d + "' no es válida (usa AAAA-MM-DD).");
+    }
+    if (!h.empty() && !Util::fechaValida(db_, h)) {
+        throw NegocioException("La fecha final '" + h + "' no es válida (usa AAAA-MM-DD).");
+    }
+    if (!d.empty() && !h.empty() && d > h) {
+        throw NegocioException("La fecha inicial no puede ser posterior a la fecha final.");
+    }
     Statement st = db_.prepare(
         std::string("SELECT ") + kColumnas + " FROM MovimientosCaja "
         "WHERE (?1 = '' OR fecha >= ?1) "
@@ -157,7 +225,7 @@ std::vector<MovimientoCaja> CajaService::listar(const std::string& desde, const 
         "AND (?3 = '' OR tipo = ?3) "
         "AND (?4 = '' OR categoria = ?4) "
         "ORDER BY fecha DESC, id DESC;");
-    st.bindText(1, Util::recortar(desde)).bindText(2, Util::recortar(hasta));
+    st.bindText(1, d).bindText(2, h);
     st.bindText(3, tipo).bindText(4, categoria);
     std::vector<MovimientoCaja> lista;
     while (st.step()) lista.push_back(leer(st));
@@ -167,36 +235,83 @@ std::vector<MovimientoCaja> CajaService::listar(const std::string& desde, const 
 void CajaService::actualizar(const MovimientoCaja& nuevo) {
     auto actual = obtener(nuevo.id);
     if (!actual) throw NegocioException("El movimiento no existe.");
+    if (actual->ordenId > 0) {
+        throw NegocioException("Este movimiento pertenece al cobro de la Orden #" +
+                               std::to_string(actual->ordenId) +
+                               ". Edita o revierte la orden desde la pestaña Órdenes para mantener la contabilidad exacta.");
+    }
     if (nuevo.tipo != TipoMovimiento::Ingreso && nuevo.tipo != TipoMovimiento::Egreso) {
         throw NegocioException("El tipo de movimiento debe ser Ingreso o Egreso.");
     }
-    double usd = Util::redondear(nuevo.montoUsd);
+    if (!Util::esFinito(nuevo.montoUsd) || !Util::esFinito(nuevo.tasaCambio) ||
+        !Util::esFinito(nuevo.montoLocal) || !Util::esFinito(nuevo.tasaBcvRef)) {
+        throw NegocioException("Los montos y tasas deben ser números válidos.");
+    }
+    const double usd = Util::redondear(nuevo.montoUsd);
     if (usd <= 0) throw NegocioException("El monto del movimiento debe ser mayor que cero.");
     std::string fecha = Util::recortar(nuevo.fecha);
     if (fecha.empty()) fecha = actual->fecha;
-    else if (!Util::fechaValida(db_, fecha)) throw NegocioException("La fecha '" + fecha + "' no es valida.");
-    double tasa = nuevo.tasaCambio > 0 ? nuevo.tasaCambio : cfg_.tasaCambio();
-    double local = nuevo.montoLocal > 0 ? nuevo.montoLocal : Util::redondear(usd * tasa);
+    else if (!Util::fechaValida(db_, fecha)) throw NegocioException("La fecha '" + fecha + "' no es válida.");
+
+    const double tasa = nuevo.tasaCambio > 0 ? Util::redondear(nuevo.tasaCambio, 4) : actual->tasaCambio;
+    double local = 0.0;
+    if (nuevo.montoLocal > 0.0 &&
+        std::fabs(nuevo.montoLocal - actual->montoLocal) > 0.0001) {
+        local = Util::redondear(nuevo.montoLocal);
+    } else if (std::fabs(usd - actual->montoUsd) < 0.005 &&
+               std::fabs(tasa - actual->tasaCambio) < 0.0001 &&
+               actual->montoLocal > 0.0) {
+        local = actual->montoLocal;
+    } else {
+        local = Util::redondear(usd * tasa);
+    }
+
     std::string categoria = Util::recortar(nuevo.categoria);
     if (categoria.empty()) categoria = "General";
-    if (actual->ordenId > 0 && esCompraDivisa(categoria)) {
-        throw NegocioException("Este movimiento es el cobro de una orden entregada y no puede convertirse en compra de divisas.");
+    if (esCompraDivisa(categoria) && nuevo.tipo != TipoMovimiento::Ingreso) {
+        throw NegocioException("Una compra de divisas debe ser un movimiento de Ingreso de USD.");
     }
-    if (actual->ordenId == 0 && esCompraDivisa(actual->categoria) && !esCompraDivisa(categoria)) {
+    if (esCompraDivisa(actual->categoria) && !esCompraDivisa(categoria)) {
         throw NegocioException("Una compra de divisas no puede cambiarse a otro tipo de movimiento. Elimínala y regístrala de nuevo.");
     }
+    if (!esCompraDivisa(actual->categoria) && esCompraDivisa(categoria)) {
+        throw NegocioException("No puedes convertir un movimiento operativo en compra de divisas. Elimínalo y regístralo como cambio.");
+    }
+
+    const std::string monedaPago = esCompraDivisa(categoria)
+                                       ? std::string(MonedaPago::Local)
+                                       : (esMonedaPagoValida(nuevo.monedaPago) ? nuevo.monedaPago : actual->monedaPago);
+    const bool esCompraInv = (nuevo.tipo == TipoMovimiento::Egreso) &&
+                             (actual->filamentoId > 0 || categoria == "Compra filamento" || nuevo.esCompraInventario);
+    const double tasaBcvRef = nuevo.tasaBcvRef > 0.0 ? nuevo.tasaBcvRef : actual->tasaBcvRef;
 
     Statement st = db_.prepare(
         "UPDATE MovimientosCaja SET fecha = ?1, tipo = ?2, categoria = ?3, concepto = ?4, monto_usd = ?5, "
-        "tasa_cambio = ?6, monto_local = ?7, notas = ?8 WHERE id = ?9;");
-    st.bindText(1, fecha).bindText(2, nuevo.tipo).bindText(3, categoria).bindText(4, Util::recortar(nuevo.concepto));
-    st.bindDouble(5, usd).bindDouble(6, tasa).bindDouble(7, local).bindText(8, nuevo.notas).bindInt64(9, nuevo.id);
+        "tasa_cambio = ?6, monto_local = ?7, moneda_pago = ?8, es_compra_inventario = ?9, "
+        "tasa_bcv_ref = ?10, notas = ?11 WHERE id = ?12;");
+    st.bindText(1, fecha)
+        .bindText(2, nuevo.tipo)
+        .bindText(3, categoria)
+        .bindText(4, Util::recortar(nuevo.concepto))
+        .bindDouble(5, usd)
+        .bindDouble(6, tasa)
+        .bindDouble(7, local)
+        .bindText(8, monedaPago)
+        .bindInt(9, esCompraInv ? 1 : 0)
+        .bindDouble(10, std::max(0.0, tasaBcvRef))
+        .bindText(11, Util::recortar(nuevo.notas))
+        .bindInt64(12, nuevo.id);
     st.execute();
 }
 
 void CajaService::eliminar(Id id) {
     auto actual = obtener(id);
     if (!actual) throw NegocioException("El movimiento no existe.");
+    if (actual->ordenId > 0) {
+        throw NegocioException("Este movimiento pertenece al cobro de la Orden #" +
+                               std::to_string(actual->ordenId) +
+                               ". Revierte la orden a Cotizado o elimínala desde la pestaña Órdenes.");
+    }
     Statement st = db_.prepare("DELETE FROM MovimientosCaja WHERE id = ?1;");
     st.bindInt64(1, id);
     st.execute();
@@ -226,21 +341,24 @@ ResumenCaja CajaService::resumenMes(const std::string& anioMes) {
 
 ResumenCaja CajaService::resumenRango(const std::string& desde, const std::string& hasta) {
     if (!Util::fechaValida(db_, desde) || !Util::fechaValida(db_, hasta)) {
-        throw NegocioException("El rango de fechas no es valido (usa AAAA-MM-DD).");
+        throw NegocioException("El rango de fechas no es válido (usa AAAA-MM-DD).");
+    }
+    if (desde > hasta) {
+        throw NegocioException("La fecha inicial no puede ser posterior a la fecha final.");
     }
     ResumenCaja r;
     r.periodo = "rango";
     r.desde = desde;
     r.hasta = hasta;
     r.tasaActual = cfg_.tasaCambio();
+    if (r.tasaActual <= 0.0) r.tasaActual = 1.0;
 
-    // ---- Flujo del periodo: ingresos y gastos operativos (siempre en Bs + referencia BCV) ----
-    // Las compras de divisas NUNCA se suman a los ingresos: son un cambio de Bs a dolares
-    // dentro de la caja, no una venta.
+    // ---- 1) Flujo operativo del periodo (consulta unica agrupada) ----
     {
         Statement st = db_.prepare(
             "SELECT tipo, categoria, COALESCE(SUM(monto_usd), 0), COALESCE(SUM(monto_local), 0), COUNT(*) "
-            "FROM MovimientosCaja WHERE fecha >= ?1 AND fecha < date(?2, '+1 day') GROUP BY tipo, categoria;");
+            "FROM MovimientosCaja WHERE fecha >= ?1 AND fecha < date(?2, '+1 day') "
+            "GROUP BY tipo, categoria ORDER BY SUM(monto_usd) DESC;");
         st.bindText(1, desde).bindText(2, hasta);
         while (st.step()) {
             const std::string tipo = st.columnText(0);
@@ -249,15 +367,17 @@ ResumenCaja CajaService::resumenRango(const std::string& desde, const std::strin
             const double loc = st.columnDouble(3);
             r.numMovimientos += st.columnInt(4);
 
-            if (esCompraDivisa(cat)) {
+            if (tipo == TipoMovimiento::Ingreso && esCompraDivisa(cat)) {
                 r.divisasPeriodoUsd += usd;
                 r.bsConvertidosPeriodo += loc;
             } else if (tipo == TipoMovimiento::Ingreso) {
                 r.ingresosUsd += usd;
                 r.ingresosLocal += loc;
+                r.ingresosPorCategoria.emplace_back(cat, Util::redondear(usd));
             } else {
                 r.egresosUsd += usd;
                 r.egresosLocal += loc;
+                r.egresosPorCategoria.emplace_back(cat, Util::redondear(usd));
             }
         }
         r.ingresosUsd = Util::redondear(r.ingresosUsd);
@@ -267,79 +387,88 @@ ResumenCaja CajaService::resumenRango(const std::string& desde, const std::strin
         r.divisasPeriodoUsd = Util::redondear(r.divisasPeriodoUsd);
         r.bsConvertidosPeriodo = Util::redondear(r.bsConvertidosPeriodo);
     }
-    {
-        Statement st = db_.prepare(
-            "SELECT tipo, categoria, SUM(monto_usd) FROM MovimientosCaja "
-            "WHERE fecha >= ?1 AND fecha < date(?2, '+1 day') "
-            "GROUP BY tipo, categoria ORDER BY SUM(monto_usd) DESC;");
-        st.bindText(1, desde).bindText(2, hasta);
-        while (st.step()) {
-            if (esCompraDivisa(st.columnText(1))) continue;
-            auto par = std::make_pair(st.columnText(1), Util::redondear(st.columnDouble(2)));
-            if (st.columnText(0) == TipoMovimiento::Ingreso) r.ingresosPorCategoria.push_back(par);
-            else r.egresosPorCategoria.push_back(par);
-        }
-    }
 
-    // ---- Saldos acumulados (existencias en caja) hasta el fin del periodo ----
-    // Los Bs por convertir y las divisas compradas son un SALDO, no un flujo del mes.
-    double acumIngLocal = 0.0, acumIngUsd = 0.0, acumEgLocal = 0.0;
+    // ---- 2) Saldos acumulados por billetera hasta 'hasta' ----
+    double acumIngLocal = 0.0;
+    double acumEgLocal = 0.0;
+    double saldoUsdt = 0.0;
+    double saldoFisico = 0.0;
     {
         Statement st = db_.prepare(
-            "SELECT tipo, categoria, COALESCE(SUM(monto_usd), 0), COALESCE(SUM(monto_local), 0) "
-            "FROM MovimientosCaja WHERE fecha < date(?1, '+1 day') GROUP BY tipo, categoria;");
+            "SELECT tipo, categoria, moneda_pago, COALESCE(SUM(monto_usd), 0), COALESCE(SUM(monto_local), 0) "
+            "FROM MovimientosCaja WHERE fecha < date(?1, '+1 day') "
+            "GROUP BY tipo, categoria, moneda_pago;");
         st.bindText(1, hasta);
         while (st.step()) {
             const std::string tipo = st.columnText(0);
             const std::string cat = st.columnText(1);
-            const double usd = st.columnDouble(2);
-            const double loc = st.columnDouble(3);
-            if (esCompraDivisa(cat)) {
-                if (cat == "Compra USDT (Binance)") r.usdtCompradosUsd += usd;
-                else r.fisicoCompradosUsd += usd;
+            const std::string mp = st.columnText(2);
+            const double usd = st.columnDouble(3);
+            const double loc = st.columnDouble(4);
+
+            if (tipo == TipoMovimiento::Ingreso && esCompraDivisa(cat)) {
+                if (cat == "Compra USDT (Binance)") saldoUsdt += usd;
+                else saldoFisico += usd;
                 r.bsConvertidos += loc;
-            } else if (tipo == TipoMovimiento::Ingreso) {
-                acumIngUsd += usd;
-                acumIngLocal += loc;
+            } else if (mp == MonedaPago::USDT) {
+                if (tipo == TipoMovimiento::Ingreso) saldoUsdt += usd;
+                else saldoUsdt -= usd;
+            } else if (mp == MonedaPago::UsdFisico) {
+                if (tipo == TipoMovimiento::Ingreso) saldoFisico += usd;
+                else saldoFisico -= usd;
             } else {
-                acumEgLocal += loc;
+                if (tipo == TipoMovimiento::Ingreso) acumIngLocal += loc;
+                else acumEgLocal += loc;
             }
         }
     }
-    r.usdtCompradosUsd = Util::redondear(r.usdtCompradosUsd);
-    r.fisicoCompradosUsd = Util::redondear(r.fisicoCompradosUsd);
+    r.usdtCompradosUsd = Util::redondear(std::max(0.0, saldoUsdt));
+    r.fisicoCompradosUsd = Util::redondear(std::max(0.0, saldoFisico));
     r.divisasCompradasUsd = Util::redondear(r.usdtCompradosUsd + r.fisicoCompradosUsd);
     r.bsConvertidos = Util::redondear(r.bsConvertidos);
 
-    const double tasaRef = (acumIngUsd > 0.0 && acumIngLocal > 0.0)
-                               ? (acumIngLocal / acumIngUsd)
-                               : (r.tasaActual > 0.0 ? r.tasaActual : 1.0);
-
     const double bsNetosAcum = acumIngLocal - acumEgLocal;
     r.bsDisponibles = Util::redondear(std::max(0.0, bsNetosAcum - r.bsConvertidos));
-    r.valorRealCajaUsd = Util::redondear(r.divisasCompradasUsd + (tasaRef > 0.0 ? r.bsDisponibles / tasaRef : 0.0));
+    // Valorar Bs restantes siempre a la tasa oficial vigente (r.tasaActual)
+    r.valorRealCajaUsd = Util::redondear(r.divisasCompradasUsd + (r.bsDisponibles / r.tasaActual));
 
-    // Diferencial cambiario del periodo: lo que valian en USD (a tasa BCV) los Bs que se
-    // convirtieron menos los dolares reales que se obtuvieron. Solo cuentan los Bs que
-    // realmente estaban en caja; si se convirtieron Bs externos, no hay perdida que medir.
-    if (r.bsConvertidosPeriodo > 0.0 && tasaRef > 0.0) {
+    // ---- 3) Diferencial cambiario exacto por compra de divisas del periodo ----
+    // Usa la tasa oficial snapshot (tasa_bcv_ref) guardada al momento de cada compra.
+    if (r.bsConvertidosPeriodo > 0.0) {
         const double bsAntesDelPeriodo = std::max(0.0, bsNetosAcum - (r.bsConvertidos - r.bsConvertidosPeriodo));
         const double bsDeCaja = std::min(r.bsConvertidosPeriodo, bsAntesDelPeriodo);
         const double proporcion = bsDeCaja / r.bsConvertidosPeriodo;
-        r.diferencialCambiarioUsd =
-            Util::redondear(bsDeCaja / tasaRef - r.divisasPeriodoUsd * proporcion);
+
+        double diffAcum = 0.0;
+        Statement st = db_.prepare(
+            "SELECT monto_usd, monto_local, tasa_bcv_ref FROM MovimientosCaja "
+            "WHERE tipo = 'Ingreso' AND categoria IN ('Compra USDT (Binance)','Compra USD Físico') "
+            "AND fecha >= ?1 AND fecha < date(?2, '+1 day');");
+        st.bindText(1, desde).bindText(2, hasta);
+        while (st.step()) {
+            const double usd = st.columnDouble(0);
+            const double loc = st.columnDouble(1);
+            const double tRef = st.columnDouble(2) > 0.0 ? st.columnDouble(2) : r.tasaActual;
+            if (tRef > 0.0) {
+                diffAcum += (loc / tRef) - usd;
+            }
+        }
+        r.diferencialCambiarioUsd = Util::redondear(diffAcum * proporcion);
     }
 
     r.gananciaNetaLocal = Util::redondear(r.ingresosLocal - r.egresosLocal);
     r.gananciaNetaUsd = Util::redondear(r.ingresosUsd - r.egresosUsd);
 
+    // ---- 4) Costo de produccion real (evita doble conteo si se borran bobinas) ----
     double costoOrdenes = 0.0;
     {
         Statement st = db_.prepare(
             "SELECT COALESCE(SUM(o.costo_total_usd), 0) FROM Ordenes o "
-            "WHERE o.id IN (SELECT DISTINCT orden_id FROM MovimientosCaja "
-            "               WHERE tipo = 'Ingreso' AND orden_id IS NOT NULL "
-            "                 AND fecha >= ?1 AND fecha < date(?2, '+1 day'));");
+            "WHERE o.id IN ("
+            "  SELECT m.orden_id FROM MovimientosCaja m "
+            "  WHERE m.tipo = 'Ingreso' AND m.orden_id IS NOT NULL "
+            "  GROUP BY m.orden_id "
+            "  HAVING MIN(m.fecha) >= ?1 AND MIN(m.fecha) < date(?2, '+1 day'));");
         st.bindText(1, desde).bindText(2, hasta);
         if (st.step()) costoOrdenes = Util::redondear(st.columnDouble(0));
     }
@@ -347,7 +476,7 @@ ResumenCaja CajaService::resumenRango(const std::string& desde, const std::strin
     {
         Statement st = db_.prepare(
             "SELECT COALESCE(SUM(monto_usd), 0) FROM MovimientosCaja "
-            "WHERE tipo = 'Egreso' AND filamento_id IS NULL "
+            "WHERE tipo = 'Egreso' AND es_compra_inventario = 0 AND categoria <> 'Compra filamento' "
             "  AND fecha >= ?1 AND fecha < date(?2, '+1 day');");
         st.bindText(1, desde).bindText(2, hasta);
         if (st.step()) gastosOperativos = Util::redondear(st.columnDouble(0));

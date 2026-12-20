@@ -1,5 +1,5 @@
 // =============================================================================
-//  Pixel Studio - InventarioService.h  (Solo Bobinas de Filamento)
+//  Acasia - InventarioService.h  (Solo Bobinas de Filamento)
 // =============================================================================
 #pragma once
 
@@ -16,7 +16,8 @@ class InventarioService {
 public:
     explicit InventarioService(DatabaseManager& db) : db_(db), cfg_(db), caja_(db) {}
 
-    Id crearFilamento(Filamento& filamento, bool registrarCompraEnCaja = false);
+    Id crearFilamento(Filamento& filamento, bool registrarCompraEnCaja = false,
+                      const std::string& monedaPago = MonedaPago::Local);
     void actualizarFilamento(const Filamento& filamento);
     std::optional<Filamento> obtenerFilamento(Id id);
     std::vector<Filamento> listarFilamentos(const std::string& filtro = "", bool soloActivos = true,
@@ -42,11 +43,12 @@ public:
     std::vector<MermaFilamento> listarMermas(const std::string& desde = "", const std::string& hasta = "",
                                              const std::string& filtro = "", Id filamentoId = 0);
     ResumenMermas resumenMermas(const std::string& desde = "", const std::string& hasta = "");
-    void eliminarMerma(Id id, bool restaurarInventario = true);
+    // Devuelve true si se devolvieron los gramos a una bobina existente.
+    bool eliminarMerma(Id id, bool restaurarInventario = true);
     static std::vector<std::string> motivosMerma();
 
 private:
-    void validarFilamento(Filamento& f);
+    void validarFilamento(Filamento& f, bool esActualizacion = false);
     static Filamento leerFilamento(Statement& st);
     static MermaFilamento leerMerma(Statement& st);
 

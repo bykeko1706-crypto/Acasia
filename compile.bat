@@ -7,11 +7,11 @@ REM  Acasia - script de compilacion (MinGW-w64, C++17)
 REM  Uso:   compile.bat          -> compila la aplicacion (build\Acasia.exe)
 REM         compile.bat portable -> genera paquete portable de la version actual y limpia los anteriores
 REM         compile.bat test     -> compila y ejecuta la prueba de base de datos
-REM         compile.bat negocio  -> compila y ejecuta la prueba de logica de negocio (Fase 2)
+REM         compile.bat negocio  -> compila y ejecuta la prueba de logica de negocio
 REM         compile.bat clean    -> borra la carpeta build
 REM ============================================================================
 
-set "APP_VER=1.2.1"
+set "APP_VER=1.3.0"
 if exist VERSION for /f "usebackq tokens=1" %%v in ("VERSION") do set "APP_VER=%%v"
 
 if /i "%~1"=="clean" (
@@ -51,7 +51,7 @@ if /i "%~1"=="test" (
     exit /b !errorlevel!
 )
 
-REM --- Modo prueba de logica de negocio (Fase 2) ----------------------------------
+REM --- Modo prueba de logica de negocio -----------------------------------------
 if /i "%~1"=="negocio" (
     chcp 65001 >nul
     echo [2/2] Compilando prueba de logica de negocio...
@@ -80,8 +80,6 @@ if exist src\ui\recursos.rc (
 )
 
 echo [2/2] Compilando aplicacion Acasia v!APP_VER!...
-if exist build\PixelStudio.exe del /f /q build\PixelStudio.exe >nul 2>nul
-if exist build\PixelStudio_old.exe del /f /q build\PixelStudio_old.exe >nul 2>nul
 if exist build\Acasia_old.exe del /f /q build\Acasia_old.exe >nul 2>nul
 if exist build\Acasia.exe (
     del /f /q build\Acasia.exe >nul 2>nul
@@ -101,9 +99,11 @@ if /i "%~1"=="portable" (
     mkdir "dist\Acasia_v!APP_VER!_Portable\exports"
     mkdir "dist\Acasia_v!APP_VER!_Portable\assets\logos"
     copy /y "build\Acasia.exe" "dist\Acasia_v!APP_VER!_Portable\Acasia.exe" >nul
+    if errorlevel 1 goto :error
     if exist "Crear_Acceso_Directo.bat" copy /y "Crear_Acceso_Directo.bat" "dist\Acasia_v!APP_VER!_Portable\Crear_Acceso_Directo.bat" >nul
     if exist "CHANGELOG.md" copy /y "CHANGELOG.md" "dist\Acasia_v!APP_VER!_Portable\CHANGELOG.md" >nul
     powershell -NoProfile -Command "$ProgressPreference = 'SilentlyContinue'; Compress-Archive -Path 'dist\Acasia_v!APP_VER!_Portable\*' -DestinationPath 'dist\Acasia_v!APP_VER!_Portable.zip' -Force"
+    if errorlevel 1 goto :error
     echo Paquete portable listo en: dist\Acasia_v!APP_VER!_Portable.zip
 )
 exit /b 0

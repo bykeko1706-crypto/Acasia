@@ -1,5 +1,5 @@
 // =============================================================================
-//  Pixel Studio - ConfiguracionService.cpp
+//  Acasia - ConfiguracionService.cpp
 // =============================================================================
 #include "ConfiguracionService.h"
 
@@ -22,11 +22,21 @@ Configuracion ConfiguracionService::cargar() {
 }
 
 void ConfiguracionService::guardar(const Configuracion& c) {
-    if (Util::vacio(c.nombreTaller)) throw NegocioException("El nombre del taller no puede estar vacio.");
-    if (c.tasaCambio <= 0) throw NegocioException("La tasa de cambio debe ser mayor que cero.");
-    if (c.margenDefectoPct < 0) throw NegocioException("El margen de ganancia no puede ser negativo.");
-    if (c.tarifaHoraMaquinaUsd < 0) throw NegocioException("La tarifa por hora no puede ser negativa.");
-    if (c.umbralCriticoG < 0) throw NegocioException("El umbral critico no puede ser negativo.");
+    if (Util::vacio(c.nombreTaller)) throw NegocioException("El nombre del taller no puede estar vacío.");
+    if (Util::vacio(c.monedaBase)) throw NegocioException("La moneda base no puede estar vacía.");
+    if (Util::vacio(c.monedaLocal)) throw NegocioException("El símbolo de moneda local no puede estar vacío.");
+    if (!Util::esFinito(c.tasaCambio) || c.tasaCambio <= 0) {
+        throw NegocioException("La tasa de cambio debe ser mayor que cero.");
+    }
+    if (!Util::esFinito(c.margenDefectoPct) || c.margenDefectoPct < 0) {
+        throw NegocioException("El margen de ganancia no puede ser negativo.");
+    }
+    if (!Util::esFinito(c.tarifaHoraMaquinaUsd) || c.tarifaHoraMaquinaUsd < 0) {
+        throw NegocioException("La tarifa por hora no puede ser negativa.");
+    }
+    if (!Util::esFinito(c.umbralCriticoG) || c.umbralCriticoG < 0) {
+        throw NegocioException("El umbral crítico no puede ser negativo.");
+    }
 
     Transaction tx(db_);
     db_.setConfig("nombre_taller", Util::recortar(c.nombreTaller));
@@ -49,7 +59,7 @@ double ConfiguracionService::tasaCambio() {
 }
 
 void ConfiguracionService::setTasaCambio(double tasa) {
-    if (tasa <= 0) throw NegocioException("La tasa de cambio debe ser mayor que cero.");
+    if (!Util::esFinito(tasa) || tasa <= 0) throw NegocioException("La tasa de cambio debe ser mayor que cero.");
     db_.setConfig("tasa_cambio", Util::numeroATexto(tasa));
 }
 

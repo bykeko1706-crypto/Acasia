@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "ReporteExport.h"
 #include "UiUtil.h"
 #include "Util.h"
 
@@ -35,7 +36,8 @@ enum : int {
     ID_BTN_EXPORTAR_CSV = 2015,
     ID_ED_TASA_COMPRA = 2016,
     ID_ED_BS_COMPRA = 2017,
-    ID_BTN_INFORME_HTML = 2018
+    ID_BTN_INFORME_HTML = 2018,
+    ID_BTN_CANCELAR_MOV = 2019
 };
 
 struct DatosTarjeta {
@@ -64,8 +66,8 @@ void PanelTab::alCrear() {
 
     lblTasa_ = Ui::etiqueta(hwnd_, "Tasa (Local/USD):", Ui::Fuente::Negrita, false);
     edTasa_ = Ui::campoTexto(hwnd_, ID_ED_TASA);
-    btnTasa_ = Ui::botonPrimario(hwnd_, ID_BTN_TASA, L"Guardar Tasa");
-    btnActualizar_ = Ui::boton(hwnd_, ID_ACTUALIZAR, L"Actualizar");
+    btnTasa_ = Ui::botonPrimario(hwnd_, ID_BTN_TASA, L"Guardar Tasa", false);
+    btnActualizar_ = Ui::boton(hwnd_, ID_ACTUALIZAR, L"Actualizar", Ui::EstiloBoton::Secundario, false);
 
     lblFiltroMov_ = Ui::etiqueta(hwnd_, "Ver:");
     cbFiltroMov_ = Ui::combo(hwnd_, ID_FILTRO_MOV, false);
@@ -79,7 +81,7 @@ void PanelTab::alCrear() {
     btnExportarCsv_ = Ui::botonExito(hwnd_, ID_BTN_EXPORTAR_CSV, L"Exportar Excel (CSV)");
 
     listaBobinas_ = Ui::crearLista(hwnd_, ID_LISTA_BOBINAS);
-    Ui::listaColumna(listaBobinas_, 0, L"Bobina / Material", 165);
+    Ui::listaColumna(listaBobinas_, 0, L"Material", 165);
     Ui::listaColumna(listaBobinas_, 1, L"Disponible", 75, true);
     Ui::listaColumna(listaBobinas_, 2, L"Estado", 75);
 
@@ -95,7 +97,7 @@ void PanelTab::alCrear() {
     cbTipoMov_ = Ui::combo(hwnd_, ID_TIPO_MOV, false);
     Ui::comboAgregar(cbTipoMov_, "Salida / Gasto (-)");
     Ui::comboAgregar(cbTipoMov_, "Ingreso (+)");
-    Ui::comboAgregar(cbTipoMov_, "Comprar Divisas (Bs → USDT / $)");
+    Ui::comboAgregar(cbTipoMov_, "Comprar Divisas (USDT / $)");
     Ui::comboSeleccionar(cbTipoMov_, 0);
 
     lblCatMov_ = Ui::etiqueta(hwnd_, "Categoría:");
@@ -106,24 +108,28 @@ void PanelTab::alCrear() {
     Ui::pista(edMontoMov_, "0.00");
 
     cbMonedaMov_ = Ui::combo(hwnd_, ID_MONEDA_MOV, false);
-    Ui::comboAgregar(cbMonedaMov_, "USD ($)");
+    Ui::comboAgregar(cbMonedaMov_, "USD (en Local)");
     Ui::comboAgregar(cbMonedaMov_, "Local (Bs)");
+    Ui::comboAgregar(cbMonedaMov_, "USDT (Binance)");
+    Ui::comboAgregar(cbMonedaMov_, "USD Físico");
     Ui::comboSeleccionar(cbMonedaMov_, 0);
 
     lblTasaCompra_ = Ui::etiqueta(hwnd_, "Tasa:");
     edTasaCompra_ = Ui::campoTexto(hwnd_, ID_ED_TASA_COMPRA);
-    Ui::pista(edTasaCompra_, "Bs/$");
+    Ui::pista(edTasaCompra_, "Local/$");
 
-    lblBsCompra_ = Ui::etiqueta(hwnd_, "Bs:");
+    lblBsCompra_ = Ui::etiqueta(hwnd_, "Local:");
     edBsCompra_ = Ui::campoTexto(hwnd_, ID_ED_BS_COMPRA);
-    Ui::pista(edBsCompra_, "Total Bs");
+    Ui::pista(edBsCompra_, "Total local");
 
     lblDescMov_ = Ui::etiqueta(hwnd_, "Concepto:");
     edDescMov_ = Ui::campoTexto(hwnd_, ID_DESC_MOV);
     Ui::pista(edDescMov_, "Ej. Compra de repuestos, servicio, electricidad...");
 
     btnRegistrarMov_ = Ui::botonPrimario(hwnd_, ID_BTN_REGISTRAR_MOV, L"+ Registrar en Caja");
+    btnCancelarMov_ = Ui::boton(hwnd_, ID_BTN_CANCELAR_MOV, L"Cancelar");
     btnEliminarMov_ = Ui::botonPeligro(hwnd_, ID_BTN_ELIMINAR_MOV, L"Eliminar mov.");
+    ShowWindow(btnCancelarMov_, SW_HIDE);
 
     llenarCategoriasMovimiento();
     ajustarModoFormulario();
@@ -161,9 +167,6 @@ void PanelTab::llenarPeriodos() {
     }
     periodos_.push_back("");  // Todos los meses
     Ui::comboAgregar(cbPeriodo_, "Todo el historial");
-    if (previo.empty() && !periodos_.empty() && false) {
-        indiceSeleccion = 0;
-    }
 
     Ui::comboSeleccionar(cbPeriodo_, indiceSeleccion);
     cargandoPeriodos_ = false;
@@ -202,7 +205,10 @@ void PanelTab::ajustarModoFormulario() {
     Ui::ponerTexto(lblCatMov_, esDivisa ? "Destino:" : "Categoría:");
     Ui::ponerTexto(lblMontoMov_, esDivisa ? "USD ($):" : "Monto:");
     Ui::ponerTexto(lblDescMov_, esDivisa ? "Detalle:" : "Concepto:");
-    Ui::pista(edDescMov_, esDivisa ? "Se genera automáticamente: Se compraron $XX a tasa YY Bs/$"
+    Ui::ponerTexto(lblBsCompra_, simbolo_ + ":");
+    Ui::pista(edTasaCompra_, simbolo_ + "/$");
+    Ui::pista(edBsCompra_, "Total " + simbolo_);
+    Ui::pista(edDescMov_, esDivisa ? ("Opcional: detalle o nota (auto: $XX a tasa YY " + simbolo_ + "/$)")
                                    : "Ej. Compra de repuestos, servicio, electricidad...");
 
     ShowWindow(cbMonedaMov_, esDivisa ? SW_HIDE : SW_SHOW);
@@ -391,13 +397,13 @@ void PanelTab::alRedimensionar(int ancho, int alto) {
         yFinal = yF2Div + Ui::px(34);
     } else {
         const int wLblTipo = Ui::px(50);
-        const int wLblCat = Ui::px(52);
+        const int wLblCat = Ui::px(50);
         const int wLblMonto = Ui::px(38);
-        const int wEdMonto = Ui::px(62);
-        const int wMoneda = Ui::px(78);
-        const int gaps = Ui::px(26);
-        const int flex = std::max(Ui::px(160), wF - wLblTipo - wLblCat - wLblMonto - wEdMonto - wMoneda - gaps);
-        const int wCbTipo = flex * 56 / 100;
+        const int wEdMonto = Ui::px(60);
+        const int wMoneda = Ui::px(110);
+        const int gaps = Ui::px(24);
+        const int flex = std::max(Ui::px(180), wF - wLblTipo - wLblCat - wLblMonto - wEdMonto - wMoneda - gaps);
+        const int wCbTipo = flex * 58 / 100;
         const int wCbCat = flex - wCbTipo;
 
         int cx = xF;
@@ -413,14 +419,25 @@ void PanelTab::alRedimensionar(int ancho, int alto) {
         cx += wLblMonto + Ui::px(2);
         Ui::mover(edMontoMov_, cx, yF1, wEdMonto, Ui::px(26));
         cx += wEdMonto + Ui::px(6);
-        Ui::moverCombo(cbMonedaMov_, cx, yF1, std::max(Ui::px(74), xF + wF - cx));
+        Ui::moverCombo(cbMonedaMov_, cx, yF1, std::max(Ui::px(96), xF + wF - cx));
     }
 
+    const bool editando = (movimientoEditando_ > 0);
     Ui::mover(lblDescMov_, xF, yFinal + Ui::px(4), Ui::px(56), Ui::px(20));
-    const int wBotones = Ui::px(248);
-    Ui::mover(edDescMov_, xF + Ui::px(58), yFinal, std::max(Ui::px(80), wF - Ui::px(58) - wBotones - Ui::px(8)), Ui::px(26));
-    Ui::mover(btnRegistrarMov_, xF + wF - wBotones, yFinal - Ui::px(1), Ui::px(140), Ui::px(28));
-    Ui::mover(btnEliminarMov_, xF + wF - Ui::px(100), yFinal - Ui::px(1), Ui::px(100), Ui::px(28));
+    const int wBtnReg = Ui::px(136);
+    const int wBtnCan = editando ? Ui::px(76) : 0;
+    const int wBtnEli = Ui::px(96);
+    const int wBotones = wBtnReg + (editando ? (wBtnCan + Ui::px(6)) : 0) + wBtnEli + Ui::px(6);
+    Ui::mover(edDescMov_, xF + Ui::px(58), yFinal, std::max(Ui::px(70), wF - Ui::px(58) - wBotones - Ui::px(8)), Ui::px(26));
+    int xB = xF + wF - wBotones;
+    Ui::mover(btnRegistrarMov_, xB, yFinal - Ui::px(1), wBtnReg, Ui::px(28));
+    xB += wBtnReg + Ui::px(6);
+    if (editando) {
+        Ui::mover(btnCancelarMov_, xB, yFinal - Ui::px(1), wBtnCan, Ui::px(28));
+        xB += wBtnCan + Ui::px(6);
+    }
+    Ui::mover(btnEliminarMov_, xB, yFinal - Ui::px(1), wBtnEli, Ui::px(28));
+    ShowWindow(btnCancelarMov_, editando ? SW_SHOW : SW_HIDE);
 
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -477,6 +494,9 @@ void PanelTab::alComando(int id, int codigo, HWND origen) {
             break;
         case ID_BTN_REGISTRAR_MOV:
             if (codigo == BN_CLICKED) registrarMovimiento();
+            break;
+        case ID_BTN_CANCELAR_MOV:
+            if (codigo == BN_CLICKED) limpiarFormularioMovimiento();
             break;
         case ID_BTN_ELIMINAR_MOV:
             if (codigo == BN_CLICKED) eliminarMovimientoSeleccionado();
@@ -550,7 +570,9 @@ void PanelTab::seleccionarMovimiento(int fila) {
         llenarCategoriasMovimiento();
         ajustarModoFormulario();
         Ui::ponerTexto(cbCatMov_, m.categoria);
-        Ui::comboSeleccionar(cbMonedaMov_, 0);
+        if (m.monedaPago == MonedaPago::USDT) Ui::comboSeleccionar(cbMonedaMov_, 2);
+        else if (m.monedaPago == MonedaPago::UsdFisico) Ui::comboSeleccionar(cbMonedaMov_, 3);
+        else Ui::comboSeleccionar(cbMonedaMov_, 0);
         Ui::ponerTexto(edMontoMov_, Ui::numeroCorto(m.montoUsd, 2));
         Ui::ponerTexto(edDescMov_, m.concepto);
     }
@@ -618,8 +640,17 @@ void PanelTab::recargarMovimientos() {
 
 void PanelTab::actualizar() {
     const Configuracion cfg = srv_.config.cargar();
-    simbolo_ = cfg.monedaLocal;
-    tasa_ = cfg.tasaCambio;
+    simbolo_ = cfg.monedaLocal.empty() ? std::string("Bs") : cfg.monedaLocal;
+    tasa_ = cfg.tasaCambio > 0.0 ? cfg.tasaCambio : 1.0;
+
+    // Actualizar etiqueta de moneda local en el combo si cambio configuracion
+    const int selMon = Ui::comboSeleccion(cbMonedaMov_);
+    Ui::comboLimpiar(cbMonedaMov_);
+    Ui::comboAgregar(cbMonedaMov_, "USD (en " + simbolo_ + ")");
+    Ui::comboAgregar(cbMonedaMov_, simbolo_ + " (Local)");
+    Ui::comboAgregar(cbMonedaMov_, "USDT (Binance)");
+    Ui::comboAgregar(cbMonedaMov_, "USD Físico");
+    Ui::comboSeleccionar(cbMonedaMov_, (selMon >= 0 && selMon < 4) ? selMon : 0);
 
     const std::string per = periodoSeleccionado();
     if (!per.empty()) {
@@ -631,15 +662,7 @@ void PanelTab::actualizar() {
 
     Ui::ponerTexto(edTasa_, Ui::numeroCorto(tasa_, 2));
 
-    ordenesPendientes_ = static_cast<int>(srv_.ordenes.listar(EstadoOrden::Cotizado, 0, "").size());
-    const std::vector<Filamento> todasBobinas = srv_.inventario.listarFilamentos("", true, false);
-    valorInventarioUsd_ = 0.0;
-    for (const Filamento& f : todasBobinas) {
-        valorInventarioUsd_ += f.valorRestanteUsd();
-    }
-
     const std::vector<Filamento> criticas = srv_.inventario.listarCriticos();
-    bobinasCriticas_ = static_cast<int>(criticas.size());
 
     Ui::listaLimpiar(listaBobinas_);
     for (const Filamento& f : criticas) {
@@ -688,25 +711,34 @@ void PanelTab::registrarMovimiento() {
             const std::string destLabel = esUsdt ? "USDT (Binance)" : "USD en Físico";
             const double montoLocal = Util::redondear(usdComprado * tasaCompra);
 
-            std::string concepto = Util::recortar(Ui::textoDe(edDescMov_));
+            const std::string rawDesc = Util::recortar(Ui::textoDe(edDescMov_));
+            std::string concepto = rawDesc;
+            std::string notaCompra;
+            if (!rawDesc.empty() && rawDesc.find("Se compraron $") != 0) {
+                notaCompra = rawDesc;
+            }
             if (concepto.empty() || concepto.find("Se compraron $") == 0) {
                 concepto = "Se compraron $" + Util::formato(Util::redondear(usdComprado), 2) + " en " + destLabel +
-                           " a tasa " + Util::formato(Util::redondear(tasaCompra), 2) + " " + simbolo_ + "/$ (" +
+                           " a tasa " + Util::formato(Util::redondear(tasaCompra, 4), 2) + " " + simbolo_ + "/$ (" +
                            Util::formato(montoLocal, 2) + " " + simbolo_ + ")";
             }
 
             if (movimientoEditando_ > 0) {
+                const std::optional<MovimientoCaja> orig = srv_.caja.obtener(movimientoEditando_);
                 MovimientoCaja editado;
                 editado.id = movimientoEditando_;
                 editado.tipo = TipoMovimiento::Ingreso;
                 editado.categoria = categoria;
                 editado.concepto = concepto;
                 editado.montoUsd = Util::redondear(usdComprado);
-                editado.tasaCambio = Util::redondear(tasaCompra);
+                editado.tasaCambio = Util::redondear(tasaCompra, 4);
                 editado.montoLocal = montoLocal;
+                editado.monedaPago = MonedaPago::Local;
+                editado.tasaBcvRef = orig ? orig->tasaBcvRef : tasa_;
+                editado.notas = !notaCompra.empty() ? notaCompra : (orig ? orig->notas : std::string());
                 srv_.caja.actualizar(editado);
             } else {
-                srv_.caja.registrarCompraDivisa(destino, usdComprado, tasaCompra);
+                srv_.caja.registrarCompraDivisa(destino, usdComprado, tasaCompra, notaCompra);
             }
             limpiarFormularioMovimiento();
             actualizar();
@@ -722,7 +754,12 @@ void PanelTab::registrarMovimiento() {
         const double monto = Ui::numeroNoNegativo(edMontoMov_, "Monto", 0.0);
         if (monto <= 0) throw NegocioException("El monto debe ser mayor que cero.");
 
-        const Moneda moneda = (Ui::comboSeleccion(cbMonedaMov_) == 1) ? Moneda::Local : Moneda::USD;
+        const int monIdx = Ui::comboSeleccion(cbMonedaMov_);
+        const Moneda moneda = (monIdx == 1) ? Moneda::Local : Moneda::USD;
+        const std::string monedaPago = (monIdx == 2) ? MonedaPago::USDT
+                                       : (monIdx == 3) ? MonedaPago::UsdFisico
+                                       : MonedaPago::Local;
+
         if (movimientoEditando_ > 0) {
             const std::optional<MovimientoCaja> orig = srv_.caja.obtener(movimientoEditando_);
             MovimientoCaja editado;
@@ -730,7 +767,11 @@ void PanelTab::registrarMovimiento() {
             editado.tipo = esIngreso ? TipoMovimiento::Ingreso : TipoMovimiento::Egreso;
             editado.categoria = categoria;
             editado.concepto = concepto;
+            editado.monedaPago = monedaPago;
             editado.tasaCambio = (orig && orig->tasaCambio > 0.0) ? orig->tasaCambio : (tasa_ > 0 ? tasa_ : 1.0);
+            editado.esCompraInventario = orig ? orig->esCompraInventario : false;
+            editado.tasaBcvRef = orig ? orig->tasaBcvRef : 0.0;
+            editado.notas = orig ? orig->notas : std::string();
             if (moneda == Moneda::Local) {
                 editado.montoLocal = Util::redondear(monto);
                 editado.montoUsd = Util::redondear(monto / editado.tasaCambio);
@@ -745,9 +786,9 @@ void PanelTab::registrarMovimiento() {
             srv_.caja.actualizar(editado);
         } else {
             if (esIngreso) {
-                srv_.caja.registrarIngreso(categoria, concepto, monto, moneda);
+                srv_.caja.registrarIngreso(categoria, concepto, monto, moneda, "", "", monedaPago);
             } else {
-                srv_.caja.registrarEgreso(categoria, concepto, monto, moneda);
+                srv_.caja.registrarEgreso(categoria, concepto, monto, moneda, "", "", monedaPago);
             }
         }
 
@@ -778,58 +819,9 @@ void PanelTab::exportarCajaCsv() {
         const std::string per = periodoSeleccionado();
         const std::string sufijo = per.empty() ? "Historico" : per;
         const std::wstring ruta = Ui::carpetaExportaciones() + L"\\Libro_Caja_" + Ui::w(sufijo) + L".csv";
-
-        FILE* f = _wfopen(ruta.c_str(), L"wb");
-        if (!f) throw NegocioException("No se pudo crear el archivo CSV en la carpeta exports.");
-
-        // UTF-8 BOM para que Microsoft Excel reconozca acentos automaticamente
-        const unsigned char bom[3] = {0xEF, 0xBB, 0xBF};
-        std::fwrite(bom, 1, 3, f);
-
-        std::string contenido = "sep=;\r\n";
-        contenido += "ID;Fecha;Tipo;Categoría;Concepto;Monto USD;Tasa Cambio;Monto " + simbolo_ + "\r\n";
-
-        for (const MovimientoCaja& m : movimientos_) {
-            const bool esDivisa = CajaService::esCompraDivisa(m.categoria);
-            const double signoUsd = (m.tipo == TipoMovimiento::Egreso) ? -1.0 : 1.0;
-            const double signoLoc = (m.tipo == TipoMovimiento::Egreso || esDivisa) ? -1.0 : 1.0;
-            const double usdVal = signoUsd * m.montoUsd;
-            const double locVal = signoLoc * (m.montoLocal > 0 ? m.montoLocal : Util::redondear(m.montoUsd * tasa_));
-
-            contenido += std::to_string(m.id) + ";" +
-                         Util::celdaCsv(Ui::soloFecha(m.fecha)) + ";" +
-                         Util::celdaCsv(esDivisa ? "Compra Divisa" : m.tipo) + ";" +
-                         Util::celdaCsv(m.categoria) + ";" +
-                         Util::celdaCsv(m.concepto) + ";" +
-                         Util::formato(usdVal, 2) + ";" +
-                         Util::formato(m.tasaCambio, 2) + ";" +
-                         Util::formato(locVal, 2) + "\r\n";
-        }
-
-        contenido += "\r\n";
-        contenido += ";;;RESUMEN DEL PERIODO;Ingresos Totales;" + Util::formato(resumen_.ingresosUsd, 2) + ";;" +
-                     Util::formato(resumen_.ingresosLocal, 2) + "\r\n";
-        contenido += ";;;RESUMEN DEL PERIODO;Salidas / Compras en Caja;-" + Util::formato(resumen_.egresosUsd, 2) + ";;-" +
-                     Util::formato(resumen_.egresosLocal, 2) + "\r\n";
-        contenido += ";;;RESUMEN DEL PERIODO;Divisas Compradas (USDT / USD Físico);" +
-                     Util::formato(resumen_.divisasCompradasUsd, 2) + ";;-" +
-                     Util::formato(resumen_.bsConvertidos, 2) + "\r\n";
-        contenido += ";;;RESUMEN DEL PERIODO;Bolívares Disponibles por Convertir;;;" +
-                     Util::formato(resumen_.bsDisponibles, 2) + "\r\n";
-        const double costeProduccionGastos = std::max(0.0, Util::redondear(resumen_.costoTallerUsd - resumen_.perdidaMermaUsd));
-        contenido += ";;;RESUMEN DEL PERIODO;Coste Producción y Gastos;-" + Util::formato(costeProduccionGastos, 2) + ";;-" +
-                     Util::formato(Util::redondear(costeProduccionGastos * tasa_), 2) + "\r\n";
-        contenido += ";;;RESUMEN DEL PERIODO;Pérdida por Merma (" + Util::formato(resumen_.mermaGramos, 1) + " g);-" +
-                     Util::formato(resumen_.perdidaMermaUsd, 2) + ";;-" +
-                     Util::formato(resumen_.perdidaMermaLocal, 2) + "\r\n";
-        contenido += ";;;RESUMEN DEL PERIODO;Diferencial Compra Divisas;-" + Util::formato(resumen_.diferencialCambiarioUsd, 2) + ";;\r\n";
-        contenido += ";;;RESUMEN DEL PERIODO;Ganancia Neta Real;" + Util::formato(resumen_.gananciaRealTallerUsd, 2) + ";;" +
-                     Util::formato(Util::redondear(resumen_.gananciaRealTallerUsd * tasa_), 2) + "\r\n";
-        contenido += ";;;RESUMEN DEL PERIODO;Valor Real en Caja (USD);" + Util::formato(resumen_.valorRealCajaUsd, 2) + ";;" +
-                     Util::formato(Util::redondear(resumen_.valorRealCajaUsd * tasa_), 2) + "\r\n";
-
-        std::fwrite(contenido.data(), 1, contenido.size(), f);
-        std::fclose(f);
+        const bool hayFiltro = Ui::comboSeleccion(cbFiltroMov_) != 0;
+        const std::string contenido = ReporteExport::generarCajaCsv(movimientos_, resumen_, simbolo_, tasa_, hayFiltro);
+        ReporteExport::escribirArchivoUtf8(ruta, contenido, true);
 
         HINSTANCE res = ShellExecuteW(hwnd_, L"open", ruta.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         if (reinterpret_cast<INT_PTR>(res) <= 32) {
@@ -851,280 +843,12 @@ void PanelTab::exportarInformeHtml() {
         const std::vector<Filamento> todasBobinas = srv_.inventario.listarFilamentos("", true, false);
         const std::vector<Filamento> criticas = srv_.inventario.listarCriticos();
         const std::vector<MermaFilamento> mermasPeriodo = srv_.inventario.listarMermas(r.desde, r.hasta, "", 0);
-        const double costeProdGastos = std::max(0.0, Util::redondear(r.costoTallerUsd - r.perdidaMermaUsd));
-
-        double valorInvUsd = 0.0;
-        double kgTotales = 0.0;
-        for (const Filamento& f : todasBobinas) {
-            valorInvUsd += f.valorRestanteUsd();
-            kgTotales += f.pesoActualG / 1000.0;
-        }
-
-        std::time_t ahora = std::time(nullptr);
-        std::tm tmLocal = {};
-        localtime_s(&tmLocal, &ahora);
-        char fechaEmision[32] = "";
-        std::snprintf(fechaEmision, sizeof(fechaEmision), "%04d-%02d-%02d %02d:%02d",
-                      tmLocal.tm_year + 1900, tmLocal.tm_mon + 1, tmLocal.tm_mday,
-                      tmLocal.tm_hour, tmLocal.tm_min);
-
-        const double tasaRef = cfg.tasaCambio > 0.0 ? cfg.tasaCambio : 1.0;
-        const std::string sim = cfg.monedaLocal.empty() ? std::string("Bs") : cfg.monedaLocal;
-        const std::string nombreTaller = cfg.nombreTaller.empty() ? std::string("Acasia") : cfg.nombreTaller;
         const std::string logoTallerUri = Ui::archivoImagenADataUri(cfg.logoTallerRuta);
 
-        std::string html = R"HTML(<!DOCTYPE html>
-<html lang="es">
-<head>
-<meta charset="UTF-8">
-<title>Informe Ejecutivo — )HTML" + Util::escaparHtml(nombreTaller) + R"HTML(</title>
-<style>
-  * { box-sizing: border-box; }
-  body { font-family: 'Segoe UI', Arial, sans-serif; color: #1c1917; background: #f5f5f4; margin: 0; padding: 26px; }
-  .acciones { text-align: center; margin-bottom: 18px; }
-  .btn { background: #c45c4c; color: #fff; border: none; padding: 10px 22px; border-radius: 8px; font-weight: 600; cursor: pointer; font-size: 14px; }
-  .hoja { max-width: 960px; margin: 0 auto; background: #fff; border-radius: 12px; padding: 34px 38px; box-shadow: 0 10px 30px rgba(0,0,0,0.08); }
-  .cabecera { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #e7e5e4; padding-bottom: 16px; margin-bottom: 22px; gap: 16px; }
-  .cabecera-izq { display: flex; align-items: center; gap: 14px; }
-  .logo-taller { max-width: 140px; max-height: 70px; width: auto; height: auto; object-fit: contain; border-radius: 6px; }
-  h1 { margin: 0 0 4px 0; font-size: 24px; color: #181a24; }
-  .sub { margin: 2px 0; color: #57534e; font-size: 13px; }
-  .badge { display: inline-block; padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 700; background: #fef3c7; color: #92400e; }
-  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 20px; }
-  .kpi { background: #fafaf9; border: 1px solid #e7e5e4; border-top: 3px solid #e07a68; border-radius: 8px; padding: 12px 14px; }
-  .kpi.verde { border-top-color: #16a34a; }
-  .kpi.rojo { border-top-color: #dc2626; }
-  .kpi.azul { border-top-color: #2563eb; }
-  .kpi .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .5px; color: #78716c; font-weight: 700; }
-  .kpi .val { font-size: 20px; font-weight: 700; margin: 5px 0 3px 0; color: #1c1917; }
-  .kpi .sec { font-size: 12px; color: #57534e; }
-  h2 { font-size: 15px; margin: 22px 0 10px 0; color: #181a24; border-left: 4px solid #e07a68; padding-left: 10px; }
-  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 18px; }
-  .caja-info { background: #fafaf9; border: 1px solid #e7e5e4; border-radius: 8px; padding: 14px 16px; }
-  .fila { display: flex; justify-content: space-between; padding: 5px 0; font-size: 13px; border-bottom: 1px dashed #e7e5e4; }
-  .fila:last-child { border-bottom: none; }
-  .fila.total { font-weight: 700; font-size: 14px; color: #15803d; padding-top: 8px; }
-  table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 13px; }
-  th { background: #f5f5f4; color: #44403c; text-align: left; padding: 8px 10px; border-bottom: 2px solid #d6d3d1; font-size: 11px; text-transform: uppercase; }
-  td { padding: 8px 10px; border-bottom: 1px solid #e7e5e4; }
-  .der { text-align: right; }
-  .tag-ok { color: #15803d; font-weight: 600; }
-  .tag-warn { color: #b45309; font-weight: 600; }
-  .tag-crit { color: #dc2626; font-weight: 700; }
-  .nota-pie { margin-top: 22px; font-size: 12px; color: #78716c; text-align: center; border-top: 1px solid #e7e5e4; padding-top: 12px; }
-  @media print { body { background: #fff; padding: 0; } .hoja { box-shadow: none; padding: 12px; } .acciones { display: none; } }
-</style>
-</head>
-<body>
-<div class="acciones">
-  <button class="btn" onclick="window.print()">Imprimir / Guardar Informe como PDF</button>
-</div>
-<div class="hoja">
-  <div class="cabecera">
-    <div class="cabecera-izq">)HTML" + (logoTallerUri.empty() ? std::string() : ("<img class=\"logo-taller\" src=\"" + logoTallerUri + "\" alt=\"Logo del taller\">")) + R"HTML(
-      <div>
-        <h1>)HTML" + Util::escaparHtml(nombreTaller) + R"HTML( — Informe Ejecutivo</h1>
-        <p class="sub">Reporte Operativo, Financiero, Multimoneda y de Producción 3D</p>)HTML";
-
-        if (!cfg.rifTaller.empty()) html += "<p class=\"sub\">RIF / NIT: " + Util::escaparHtml(cfg.rifTaller) + "</p>";
-        html += R"HTML(
-      </div>
-    </div>
-    <div style="text-align:right;">
-      <span class="badge">PERIODO: )HTML" + Util::escaparHtml(etiquetaPeriodo) + R"HTML(</span>
-      <p class="sub" style="margin-top:8px;">Emitido: )HTML" + Util::escaparHtml(fechaEmision) + R"HTML(</p>
-      <p class="sub">Tasa BCV vigente: <strong>1 USD = )HTML" + Ui::numeroCorto(tasaRef, 2) + " " + Util::escaparHtml(sim) + R"HTML(</strong></p>
-    </div>
-  </div>
-
-  <div class="grid4">
-    <div class="kpi verde">
-      <div class="lbl">Ingresos del Periodo</div>
-      <div class="val">)HTML" + Util::escaparHtml(Ui::usd(r.ingresosUsd)) + R"HTML(</div>
-      <div class="sec">)HTML" + Util::escaparHtml(Ui::local(r.ingresosLocal, sim)) + R"HTML( (Hist. BCV)</div>
-    </div>
-    <div class="kpi rojo">
-      <div class="lbl">Salidas / Gastos</div>
-      <div class="val">)HTML" + Util::escaparHtml(Ui::usd(r.egresosUsd)) + R"HTML(</div>
-      <div class="sec">)HTML" + Util::escaparHtml(Ui::local(r.egresosLocal, sim)) + R"HTML(</div>
-    </div>
-    <div class="kpi azul">
-      <div class="lbl">Divisas Adquiridas</div>
-      <div class="val">)HTML" + Util::escaparHtml(Ui::usd(r.divisasCompradasUsd)) + R"HTML(</div>
-      <div class="sec">USDT: )HTML" + Util::escaparHtml(Ui::usd(r.usdtCompradosUsd)) + " | Físico: " + Util::escaparHtml(Ui::usd(r.fisicoCompradosUsd)) + R"HTML(</div>
-    </div>
-    <div class="kpi">
-      <div class="lbl">Bs por Convertir</div>
-      <div class="val">)HTML" + Util::escaparHtml(Ui::local(r.bsDisponibles, sim)) + R"HTML(</div>
-      <div class="sec">Convertidos: )HTML" + Util::escaparHtml(Ui::local(r.bsConvertidos, sim)) + R"HTML(</div>
-    </div>
-  </div>
-
-  <div class="grid2">
-    <div class="caja-info">
-      <h2 style="margin-top:0;">Rentabilidad Real y Reposición</h2>
-      <div class="fila"><span>Ingresos operativos del periodo</span><strong>)HTML" + Util::escaparHtml(Ui::usd(r.ingresosUsd)) + R"HTML(</strong></div>
-      <div class="fila"><span>Salidas / compras registradas en caja</span><span>-)HTML" + Util::escaparHtml(Ui::usd(r.egresosUsd)) + R"HTML(</span></div>
-      <div class="fila"><span>Coste producción y gastos (filamento + luz + desgaste)</span><span>-)HTML" + Util::escaparHtml(Ui::usd(costeProdGastos)) + R"HTML(</span></div>
-      <div class="fila"><span>Pérdida por merma / fallos ()HTML" + Util::formato(r.mermaGramos, 1) + " g · " + std::to_string(r.numMermas) + R"HTML( reg.)</span><span>-)HTML" + Util::escaparHtml(Ui::usd(r.perdidaMermaUsd)) + R"HTML(</span></div>
-      <div class="fila"><span>Diferencial por tasa en compra de divisas</span><span>-)HTML" + Util::escaparHtml(Ui::usd(r.diferencialCambiarioUsd)) + R"HTML(</span></div>
-      <div class="fila total"><span>Ganancia neta que queda al taller</span><span>)HTML" + Util::escaparHtml(Ui::usd(r.gananciaRealTallerUsd)) +
-            " (" + Util::escaparHtml(Ui::local(Util::redondear(r.gananciaRealTallerUsd * tasaRef), sim)) + R"HTML()</span></div>
-    </div>
-    <div class="caja-info">
-      <h2 style="margin-top:0;">Patrimonio en Caja e Inventario</h2>
-      <div class="fila"><span>Divisas resguardadas (USDT Binance + USD Físico)</span><strong>)HTML" + Util::escaparHtml(Ui::usd(r.divisasCompradasUsd)) + R"HTML(</strong></div>
-      <div class="fila"><span>Bolívares netos en cuenta/efectivo</span><span>)HTML" + Util::escaparHtml(Ui::local(r.bsDisponibles, sim)) + R"HTML(</span></div>
-      <div class="fila"><span>Valor real estimado en caja (USD)</span><strong>)HTML" + Util::escaparHtml(Ui::usd(r.valorRealCajaUsd)) + R"HTML(</strong></div>
-      <div class="fila"><span>Filamento activo disponible</span><span>)HTML" + Util::formato(kgTotales, 2) + " kg (" + std::to_string(todasBobinas.size()) + R"HTML( bobinas)</span></div>
-      <div class="fila total"><span>Capital invertido en stock 3D</span><span>)HTML" + Util::escaparHtml(Ui::usd(valorInvUsd)) + R"HTML(</span></div>
-    </div>
-  </div>
-
-  <h2>Rendimiento del Parque de Máquinas 3D</h2>
-  <table>
-    <thead>
-      <tr>
-        <th>Máquina / Impresora</th>
-        <th>Estado</th>
-        <th class="der">Tarifa/h</th>
-        <th class="der">Órdenes Entreg.</th>
-        <th class="der">Horas Uso</th>
-        <th class="der">Generado Mes</th>
-        <th class="der">Histórico</th>
-        <th class="der">Rend. $/h</th>
-        <th class="der">Cola Pend.</th>
-      </tr>
-    </thead>
-    <tbody>)HTML";
-
-        if (maqs.empty()) {
-            html += "<tr><td colspan=\"9\" style=\"text-align:center;color:#78716c;\">Sin máquinas registradas todavía.</td></tr>";
-        } else {
-            double totHoras = 0.0, totMes = 0.0, totHist = 0.0;
-            int totEnt = 0, totCola = 0;
-            for (const ResumenMaquina& rm : maqs) {
-                totHoras += rm.horasUso;
-                totMes += rm.generadoMesUsd;
-                totHist += rm.generadoUsd;
-                totEnt += rm.ordenesEntregadas;
-                totCola += rm.ordenesEnCola;
-
-                std::string nombreM = rm.maquina.nombre;
-                if (!rm.maquina.modelo.empty()) nombreM += " (" + rm.maquina.modelo + ")";
-
-                html += "<tr><td><strong>" + Util::escaparHtml(nombreM) + "</strong></td>";
-                html += "<td>" + std::string(rm.maquina.activo ? "<span class=\"tag-ok\">Activa</span>"
-                                                               : "<span class=\"tag-warn\">Inactiva</span>") + "</td>";
-                html += "<td class=\"der\">" + Util::escaparHtml(Ui::usd(rm.maquina.tarifaHoraUsd)) + "</td>";
-                html += "<td class=\"der\">" + std::to_string(rm.ordenesEntregadas) + "</td>";
-                html += "<td class=\"der\">" + Ui::numeroCorto(rm.horasUso, 2) + " h</td>";
-                html += "<td class=\"der\"><strong>" + Util::escaparHtml(Ui::usd(rm.generadoMesUsd)) + "</strong></td>";
-                html += "<td class=\"der\">" + Util::escaparHtml(Ui::usd(rm.generadoUsd)) + "</td>";
-                html += "<td class=\"der\">" + Util::escaparHtml(Ui::usd(rm.usdPorHora())) + "/h</td>";
-                html += "<td class=\"der\">" + std::to_string(rm.ordenesEnCola) + " (" + Ui::numeroCorto(rm.horasEnCola, 1) + " h)</td></tr>";
-            }
-            html += "<tr style=\"background:#fafaf9;font-weight:700;\"><td>TOTAL PARQUE (" + std::to_string(maqs.size()) + ")</td>"
-                    "<td>—</td><td>—</td>"
-                    "<td class=\"der\">" + std::to_string(totEnt) + "</td>"
-                    "<td class=\"der\">" + Ui::numeroCorto(totHoras, 2) + " h</td>"
-                    "<td class=\"der\">" + Util::escaparHtml(Ui::usd(totMes)) + "</td>"
-                    "<td class=\"der\">" + Util::escaparHtml(Ui::usd(totHist)) + "</td>"
-                    "<td class=\"der\">" + Util::escaparHtml(Ui::usd(totHoras > 0 ? totHist / totHoras : 0.0)) + "/h</td>"
-                    "<td class=\"der\">" + std::to_string(totCola) + "</td></tr>";
-        }
-
-        html += R"HTML(
-    </tbody>
-  </table>
-
-  <h2>Alertas de Inventario Crítico / Reposición (por Material)</h2>
-  <table>
-    <thead>
-      <tr>
-        <th>Material</th>
-        <th class="der">Stock Inicial</th>
-        <th class="der">Disponible Total</th>
-        <th class="der">% Restante</th>
-        <th class="der">Estado</th>
-      </tr>
-    </thead>
-    <tbody>)HTML";
-
-        if (criticas.empty()) {
-            html += "<tr><td colspan=\"5\" style=\"text-align:center;color:#15803d;font-weight:600;\">"
-                    "Inventario saludable: ningún material por debajo del umbral crítico.</td></tr>";
-        } else {
-            for (const Filamento& f : criticas) {
-                const std::string cls = f.estaAgotado() ? "tag-crit" : "tag-warn";
-                html += "<tr><td><strong>" + Util::escaparHtml(f.nombreCompleto()) + "</strong></td>";
-                html += "<td class=\"der\">" + Util::escaparHtml(Ui::gramos(f.pesoInicialG)) + "</td>";
-                html += "<td class=\"der\">" + Util::escaparHtml(Ui::gramos(f.pesoActualG)) + "</td>";
-                html += "<td class=\"der\">" + Util::formato(f.porcentajeRestante(), 0) + "%</td>";
-                html += "<td class=\"der\"><span class=\"" + cls + "\">" + Util::escaparHtml(f.estadoStock()) + "</span></td></tr>";
-            }
-        }
-
-        html += R"HTML(
-    </tbody>
-  </table>
-
-  <h2>Registro de Mermas y Fallos del Periodo</h2>
-  <table>
-    <thead>
-      <tr>
-        <th>Fecha</th>
-        <th>Bobina / Material</th>
-        <th>Máquina</th>
-        <th>Motivo</th>
-        <th class="der">Gramos</th>
-        <th class="der">Pérdida USD</th>
-        <th class="der">Pérdida Local</th>
-      </tr>
-    </thead>
-    <tbody>)HTML";
-
-        if (mermasPeriodo.empty()) {
-            html += "<tr><td colspan=\"7\" style=\"text-align:center;color:#15803d;font-weight:600;\">"
-                    "Sin mermas ni fallos de impresión registrados en este periodo.</td></tr>";
-        } else {
-            double totMG = 0.0, totMUsd = 0.0, totMLoc = 0.0;
-            for (const MermaFilamento& m : mermasPeriodo) {
-                totMG += m.gramos;
-                totMUsd += m.costoUsd;
-                totMLoc += m.costoLocal;
-                html += "<tr><td>" + Util::escaparHtml(Ui::soloFecha(m.fecha)) + "</td>";
-                html += "<td><strong>" + Util::escaparHtml(m.materialNombre) + "</strong></td>";
-                html += "<td>" + Util::escaparHtml(m.maquinaNombre.empty() ? std::string("—") : m.maquinaNombre) + "</td>";
-                html += "<td>" + Util::escaparHtml(m.motivo) + "</td>";
-                html += "<td class=\"der\">" + Util::escaparHtml(Ui::gramos(m.gramos)) + "</td>";
-                html += "<td class=\"der\"><span class=\"tag-crit\">-" + Util::escaparHtml(Ui::usd(Util::redondear(m.costoUsd, 2))) + "</span></td>";
-                html += "<td class=\"der\">-" + Util::escaparHtml(Ui::local(m.costoLocal, sim)) + "</td></tr>";
-            }
-            html += "<tr style=\"background:#fafaf9;font-weight:700;\"><td colspan=\"4\">TOTAL MERMAS (" +
-                    std::to_string(mermasPeriodo.size()) + ")</td>"
-                    "<td class=\"der\">" + Util::escaparHtml(Ui::gramos(Util::redondear(totMG, 1))) + "</td>"
-                    "<td class=\"der\">-" + Util::escaparHtml(Ui::usd(Util::redondear(totMUsd, 2))) + "</td>"
-                    "<td class=\"der\">-" + Util::escaparHtml(Ui::local(Util::redondear(totMLoc, 2), sim)) + "</td></tr>";
-        }
-
-        html += R"HTML(
-    </tbody>
-  </table>
-
-  <div class="nota-pie">
-    Generado automáticamente por <strong>Acasia</strong> — Gestión Operativa 3D · )HTML" +
-                std::to_string(r.numMovimientos) + R"HTML( movimientos registrados en el periodo.
-  </div>
-</div>
-</body>
-</html>)HTML";
-
+        const std::string html = ReporteExport::generarInformeEjecutivoHtml(
+            r, etiquetaPeriodo, cfg, maqs, todasBobinas, criticas, mermasPeriodo, logoTallerUri);
         const std::wstring ruta = Ui::carpetaExportaciones() + L"\\Informe_Ejecutivo_" + Ui::w(sufijo) + L".html";
-        FILE* f = _wfopen(ruta.c_str(), L"wb");
-        if (!f) throw NegocioException("No se pudo crear el archivo HTML en la carpeta exports.");
-        std::fwrite(html.data(), 1, html.size(), f);
-        std::fclose(f);
+        ReporteExport::escribirArchivoUtf8(ruta, html, false);
 
         HINSTANCE res = ShellExecuteW(hwnd_, L"open", ruta.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         if (reinterpret_cast<INT_PTR>(res) <= 32) {
@@ -1150,19 +874,21 @@ void PanelTab::alPintar(HDC dc, const RECT& area) {
 
     const std::string subDivisas = "USDT: " + Ui::usd(resumen_.usdtCompradosUsd) +
                                    "  |  Físico: " + Ui::usd(resumen_.fisicoCompradosUsd);
-    const std::string subBolivares = "Convertidos: " + Ui::local(resumen_.bsConvertidos, simbolo_);
+    const std::string subLocal = "Convertidos: " + Ui::local(resumen_.bsConvertidos, simbolo_);
+    const std::wstring wTitLocal = Ui::w("DISPONIBLE (" + simbolo_ + ")");
+    const std::string etqRef = " (" + Ui::etiquetaTasaRef(simbolo_) + ")";
 
     const DatosTarjeta kpis[4] = {
         {L"INGRESOS DEL PERIODO", Ui::usd(resumen_.ingresosUsd),
-         Ui::local(resumen_.ingresosLocal, simbolo_) + " (Ref. BCV)",
+         Ui::local(resumen_.ingresosLocal, simbolo_) + etqRef,
          Ui::Color::Exito, Ui::Color::Exito},
         {L"SALIDAS / GASTOS", Ui::usd(resumen_.egresosUsd),
          Ui::local(resumen_.egresosLocal, simbolo_),
          Ui::Color::Peligro, Ui::Color::Peligro},
         {L"DIVISAS (USDT / FÍSICO)", Ui::usd(resumen_.divisasCompradasUsd),
          subDivisas, Ui::Color::SidebarActivo, Ui::Color::SidebarActivo},
-        {L"BOLÍVARES POR CONVERTIR", Ui::local(resumen_.bsDisponibles, simbolo_),
-         subBolivares, Ui::Color::Alerta, Ui::Color::Alerta},
+        {wTitLocal.c_str(), Ui::local(resumen_.bsDisponibles, simbolo_),
+         subLocal, Ui::Color::Alerta, Ui::Color::Alerta},
     };
 
     for (int i = 0; i < 4; ++i) {
@@ -1182,7 +908,7 @@ void PanelTab::alPintar(HDC dc, const RECT& area) {
         SetTextColor(dc, kpis[i].colorTexto);
         const std::wstring valor = Ui::w(kpis[i].valor);
         RECT r2 = {x1, y + Ui::px(20), x2, y + Ui::px(52)};
-        DrawTextW(dc, valor.c_str(), -1, &r2, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+        DrawTextW(dc, valor.c_str(), -1, &r2, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 
         SelectObject(dc, Ui::fuente(Ui::Fuente::Normal));
         SetTextColor(dc, Ui::Color::TextoSecundario);
@@ -1207,8 +933,9 @@ void PanelTab::alPintar(HDC dc, const RECT& area) {
         const int pasoG = Ui::px(23);
 
         auto filaGanancia = [&](const wchar_t* etiqueta, double montoUsd, COLORREF colorMonto, bool negrita) {
-            RECT rEtq = {xG1, yG, xG2 - Ui::px(142), yG + Ui::px(21)};
-            RECT rVal = {xG2 - Ui::px(142), yG, xG2, yG + Ui::px(21)};
+            const int wVal = Ui::px(176);
+            RECT rEtq = {xG1, yG, std::max(xG1 + Ui::px(60), xG2 - wVal), yG + Ui::px(21)};
+            RECT rVal = {std::max(xG1 + Ui::px(60), xG2 - wVal), yG, xG2, yG + Ui::px(21)};
             SelectObject(dc, Ui::fuente(negrita ? Ui::Fuente::Negrita : Ui::Fuente::Normal));
             SetTextColor(dc, negrita ? Ui::Color::TextoPrincipal : Ui::Color::TextoSecundario);
             DrawTextW(dc, etiqueta, -1, &rEtq,
@@ -1219,15 +946,15 @@ void PanelTab::alPintar(HDC dc, const RECT& area) {
             const std::string txt = Ui::usd(montoUsd) + " (" +
                                     Ui::local(Util::redondear(montoUsd * tasa_), simbolo_) + ")";
             const std::wstring wTxt = Ui::w(txt);
-            DrawTextW(dc, wTxt.c_str(), -1, &rVal, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_NOPREFIX);
+            DrawTextW(dc, wTxt.c_str(), -1, &rVal, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
             yG += pasoG;
         };
 
-        const double costeProdGastos = std::max(0.0, Util::redondear(resumen_.costoTallerUsd - resumen_.perdidaMermaUsd));
+        const double costoProdGastos = std::max(0.0, Util::redondear(resumen_.costoTallerUsd - resumen_.perdidaMermaUsd));
         const std::wstring wEtqMerma =
             Ui::w("Pérdida por merma (" + Ui::numeroCorto(resumen_.mermaGramos, 1) + " g):");
 
-        filaGanancia(L"Coste producción y gastos:", costeProdGastos, Ui::Color::Alerta, false);
+        filaGanancia(L"Costo producción y gastos:", costoProdGastos, Ui::Color::Alerta, false);
         filaGanancia(wEtqMerma.c_str(), resumen_.perdidaMermaUsd,
                      resumen_.perdidaMermaUsd > 0.005 ? Ui::Color::PeligroHover : Ui::Color::TextoSecundario, false);
         filaGanancia(L"Diferencial compra divisas:", resumen_.diferencialCambiarioUsd, Ui::Color::PeligroHover, false);

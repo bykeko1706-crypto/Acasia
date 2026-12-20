@@ -3,14 +3,27 @@
     {
       "name": "windows-gcc-x64",
       "includePath": [
-        "${workspaceFolder}/**"
+        "${workspaceFolder}/src",
+        "${workspaceFolder}/src/data",
+        "${workspaceFolder}/src/models",
+        "${workspaceFolder}/src/business",
+        "${workspaceFolder}/src/ui",
+        "${workspaceFolder}/src/reports",
+        "${workspaceFolder}/src/third_party/sqlite3"
       ],
-      "compilerPath": "C:/msys64/ucrt64/bin/gcc.exe",
-      "cStandard": "${default}",
-      "cppStandard": "${default}",
+      "defines": [
+        "UNICODE",
+        "_UNICODE",
+        "WINVER=0x0A00",
+        "_WIN32_WINNT=0x0A00"
+      ],
+      "compilerPath": "g++",
+      "cStandard": "c11",
+      "cppStandard": "c++17",
       "intelliSenseMode": "windows-gcc-x64",
       "compilerArgs": [
-        ""
+        "-Wall",
+        "-Wextra"
       ]
     }
   ],

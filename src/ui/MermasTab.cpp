@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "ReporteExport.h"
 #include "UiUtil.h"
 #include "Util.h"
 
@@ -68,8 +69,8 @@ void MermasTab::alCrear() {
     cbPeriodo_ = Ui::combo(hwnd_, ID_M_PERIODO, false);
     llenarPeriodos();
 
-    btnExportarCsv_ = Ui::botonExito(hwnd_, ID_M_EXPORTAR_CSV, L"Exportar Excel (CSV)");
-    btnActualizar_ = Ui::boton(hwnd_, ID_M_ACTUALIZAR, L"Actualizar");
+    btnExportarCsv_ = Ui::botonExito(hwnd_, ID_M_EXPORTAR_CSV, L"Exportar Excel (CSV)", false);
+    btnActualizar_ = Ui::boton(hwnd_, ID_M_ACTUALIZAR, L"Actualizar", Ui::EstiloBoton::Secundario, false);
 
     lblBuscar_ = Ui::etiqueta(hwnd_, "Buscar:");
     edBuscar_ = Ui::campoTexto(hwnd_, ID_M_BUSCAR);
@@ -305,9 +306,10 @@ void MermasTab::alPintar(HDC dc, const RECT& area) {
             ? std::string("Inventario sin pérdidas en el periodo")
             : (Ui::gramos(resumen_.gramosMasAfectado) + " · " + Ui::usd(resumen_.costoMasAfectadoUsd));
 
+    const std::string etqHist = (simbolo_ == "Bs" || simbolo_.empty()) ? " (Hist. BCV)" : " (Hist. tasa)";
     const KpiItem kpis[4] = {
         {L"PÉRDIDA EN COSTOS", Ui::usd(resumen_.costoTotalUsd),
-         Ui::local(resumen_.costoTotalLocal, simbolo_) + " (Hist. BCV)",
+         Ui::local(resumen_.costoTotalLocal, simbolo_) + etqHist,
          Ui::Color::Peligro, Ui::Color::Peligro},
         {L"MATERIAL PERDIDO", Ui::gramos(resumen_.gramosTotales),
          Util::formato(resumen_.gramosTotales / 1000.0, 2) + " kg desperdiciados",
@@ -560,8 +562,11 @@ void MermasTab::eliminarMermaSeleccionada() {
     if (!Ui::confirmar(hwnd_, pregunta)) return;
 
     Ui::ejecutarSeguro(hwnd_, [this, id = m.id] {
-        srv_.inventario.eliminarMerma(id, true);
+        const bool restaurado = srv_.inventario.eliminarMerma(id, true);
         actualizar();
+        if (!restaurado) {
+            Ui::info(hwnd_, "Registro de merma eliminado.\nLa bobina original ya había sido eliminada del inventario, por lo que no se devolvieron gramos.");
+        }
     });
 }
 
@@ -570,39 +575,9 @@ void MermasTab::exportarCsv() {
         const std::string per = periodoSeleccionado();
         const std::string sufijo = per.empty() ? "Historico" : per;
         const std::wstring ruta = Ui::carpetaExportaciones() + L"\\Reporte_Mermas_" + Ui::w(sufijo) + L".csv";
-
-        FILE* f = _wfopen(ruta.c_str(), L"wb");
-        if (!f) throw NegocioException("No se pudo crear el archivo CSV en la carpeta exports.");
-
-        const unsigned char bom[3] = {0xEF, 0xBB, 0xBF};
-        std::fwrite(bom, 1, 3, f);
-
-        std::string contenido = "sep=;\r\n";
-        contenido += "ID;Fecha;Bobina / Material;Máquina;Motivo;Gramos Perdidos;Costo/g USD;Pérdida USD;Tasa Cambio;Pérdida " +
-                     simbolo_ + ";Notas\r\n";
-
-        for (const MermaFilamento& m : mermas_) {
-            contenido += std::to_string(m.id) + ";" +
-                         Util::celdaCsv(Ui::soloFecha(m.fecha)) + ";" +
-                         Util::celdaCsv(m.materialNombre) + ";" +
-                         Util::celdaCsv(m.maquinaNombre.empty() ? std::string("Sin especificar") : m.maquinaNombre) + ";" +
-                         Util::celdaCsv(m.motivo) + ";" +
-                         Util::formato(m.gramos, 1) + ";" +
-                         Util::formato(m.costoPorGramo, 4) + ";" +
-                         Util::formato(m.costoUsd, 4) + ";" +
-                         Util::formato(m.tasaCambio, 2) + ";" +
-                         Util::formato(m.costoLocal, 2) + ";" +
-                         Util::celdaCsv(m.notas) + "\r\n";
-        }
-
-        contenido += "\r\n";
-        contenido += ";TOTAL DEL PERIODO (" + std::to_string(resumen_.cantidad) + " mermas);;;;" +
-                     Util::formato(resumen_.gramosTotales, 1) + ";;" +
-                     Util::formato(resumen_.costoTotalUsd, 2) + ";;" +
-                     Util::formato(resumen_.costoTotalLocal, 2) + ";\r\n";
-
-        std::fwrite(contenido.data(), 1, contenido.size(), f);
-        std::fclose(f);
+        const bool hayFiltro = !Util::vacio(Ui::textoDe(edBuscar_));
+        const std::string contenido = ReporteExport::generarMermasCsv(mermas_, resumen_, simbolo_, hayFiltro);
+        ReporteExport::escribirArchivoUtf8(ruta, contenido, true);
 
         HINSTANCE res = ShellExecuteW(hwnd_, L"open", ruta.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         if (reinterpret_cast<INT_PTR>(res) <= 32) {

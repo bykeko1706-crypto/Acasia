@@ -1,5 +1,5 @@
 // =============================================================================
-//  Pixel Studio - ConfiguracionTab.cpp  (Configuración del Taller y Respaldos)
+//  Acasia - ConfiguracionTab.cpp  (Configuración del Taller y Respaldos)
 // =============================================================================
 #include "ConfiguracionTab.h"
 
@@ -70,7 +70,7 @@ void ConfiguracionTab::alCrear() {
     lblMargen_ = Ui::etiqueta(hwnd_, "Margen de ganancia base (%):");
     edMargen_ = Ui::campoTexto(hwnd_, ID_CFG_MARGEN);
 
-    lblUmbral_ = Ui::etiqueta(hwnd_, "Alerta de bobina crítica (g):");
+    lblUmbral_ = Ui::etiqueta(hwnd_, "Alerta de material crítico (g):");
     edUmbral_ = Ui::campoTexto(hwnd_, ID_CFG_UMBRAL);
 
     btnGuardar_ = Ui::botonPrimario(hwnd_, ID_CFG_GUARDAR, L"Guardar configuración del taller");
@@ -91,34 +91,34 @@ void ConfiguracionTab::alCrear() {
 
     btnRespaldo_ = Ui::botonExito(hwnd_, ID_CFG_RESPALDO, L"Crear copia de seguridad (.db)");
     btnRestaurarBd_ = Ui::botonPrimario(hwnd_, ID_CFG_RESTAURAR_BD, L"Restaurar respaldo (.db)");
-    btnAbrirCarpeta_ = Ui::boton(hwnd_, ID_CFG_ABRIR_CARPETA, L"Abrir carpeta de respaldos");
+    btnAbrirCarpeta_ = Ui::boton(hwnd_, ID_CFG_ABRIR_CARPETA, L"Abrir carpeta de exportaciones");
     btnReiniciarBd_ = Ui::botonPeligro(hwnd_, ID_CFG_REINICIAR_BD, L"Vaciar base de datos");
 }
 
 void ConfiguracionTab::alRedimensionar(int ancho, int alto) {
     (void)alto;
-    const int m = Ui::px(18);
-    const int gap = Ui::px(14);
+    const int m = Ui::px(14);
+    const int gap = Ui::px(12);
     const int yTop = m;
-    const int altoSuperior = Ui::px(262);
+    const int altoSuperior = Ui::px(244);
     const int anchoCol = (ancho - 2 * m - gap) / 2;
 
     cardTaller_ = {m, yTop, m + anchoCol, yTop + altoSuperior};
     cardCalculo_ = {m + anchoCol + gap, yTop, ancho - m, yTop + altoSuperior};
 
-    const int pad = Ui::px(16);
-    const int etqW = Ui::px(195);
-    const int paso = Ui::px(36);
+    const int pad = Ui::px(14);
+    const int etqW = Ui::px(188);
+    const int paso = Ui::px(34);
 
     auto colocarPar = [&](const RECT& card, int fila, HWND lbl, HWND ctl, bool esCombo = false) {
         const int x = card.left + pad;
-        const int y = card.top + Ui::px(46) + fila * paso;
+        const int y = card.top + Ui::px(42) + fila * paso;
         const int wTotal = (card.right - card.left) - 2 * pad;
         Ui::mover(lbl, x, y + Ui::px(4), etqW, Ui::px(20));
         const int xc = x + etqW + Ui::px(8);
-        const int wc = std::max(Ui::px(80), wTotal - etqW - Ui::px(8));
+        const int wc = std::max(Ui::px(70), wTotal - etqW - Ui::px(8));
         if (esCombo) Ui::moverCombo(ctl, xc, y, wc);
-        else Ui::mover(ctl, xc, y, wc, Ui::px(26));
+        else Ui::mover(ctl, xc, y, wc, Ui::px(25));
     };
 
     colocarPar(cardTaller_, 0, lblNombre_, edNombre_);
@@ -132,36 +132,40 @@ void ConfiguracionTab::alRedimensionar(int ancho, int alto) {
     colocarPar(cardCalculo_, 3, lblMargen_, edMargen_);
     colocarPar(cardCalculo_, 4, lblUmbral_, edUmbral_);
 
-    const int yBotonesCfg = cardTaller_.bottom - pad - Ui::px(32);
-    Ui::mover(btnGuardar_, cardTaller_.left + pad, yBotonesCfg, Ui::px(230), Ui::px(32));
-    Ui::mover(btnRestaurar_, cardTaller_.left + pad + Ui::px(240), yBotonesCfg, Ui::px(140), Ui::px(32));
+    const int yBotonesCfg = cardTaller_.bottom - pad - Ui::px(30);
+    const int wBtnSave = std::min(Ui::px(230), (anchoCol - 2 * pad - Ui::px(10)) * 62 / 100);
+    const int wBtnDisc = std::max(Ui::px(100), anchoCol - 2 * pad - wBtnSave - Ui::px(10));
+    Ui::mover(btnGuardar_, cardTaller_.left + pad, yBotonesCfg, wBtnSave, Ui::px(30));
+    Ui::mover(btnRestaurar_, cardTaller_.left + pad + wBtnSave + Ui::px(10), yBotonesCfg, wBtnDisc, Ui::px(30));
 
     const int yLogo = cardTaller_.bottom + gap;
-    cardLogo_ = {m, yLogo, ancho - m, yLogo + Ui::px(130)};
+    cardLogo_ = {m, yLogo, ancho - m, yLogo + Ui::px(118)};
     const int xL = cardLogo_.left + pad;
     const int wL = (cardLogo_.right - cardLogo_.left) - 2 * pad;
-    rectPreviewLogo_ = {xL, cardLogo_.top + Ui::px(44), xL + Ui::px(150), cardLogo_.bottom - pad};
-    const int xTxtLogo = rectPreviewLogo_.right + Ui::px(16);
+    rectPreviewLogo_ = {xL, cardLogo_.top + Ui::px(42), xL + Ui::px(140), cardLogo_.bottom - pad};
+    const int xTxtLogo = rectPreviewLogo_.right + Ui::px(14);
     const int wTxtLogo = std::max(Ui::px(160), xL + wL - xTxtLogo);
-    Ui::mover(lblLogoInfo_, xTxtLogo, rectPreviewLogo_.top + Ui::px(2), wTxtLogo, Ui::px(22));
-    const int yBtnLogo = rectPreviewLogo_.bottom - Ui::px(32);
-    Ui::mover(btnCargarLogo_, xTxtLogo, yBtnLogo, Ui::px(235), Ui::px(32));
-    Ui::mover(btnQuitarLogo_, xTxtLogo + Ui::px(245), yBtnLogo, Ui::px(125), Ui::px(32));
+    Ui::mover(lblLogoInfo_, xTxtLogo, rectPreviewLogo_.top + Ui::px(2), wTxtLogo, Ui::px(20));
+    const int yBtnLogo = rectPreviewLogo_.bottom - Ui::px(30);
+    Ui::mover(btnCargarLogo_, xTxtLogo, yBtnLogo, Ui::px(230), Ui::px(30));
+    Ui::mover(btnQuitarLogo_, xTxtLogo + Ui::px(240), yBtnLogo, Ui::px(120), Ui::px(30));
 
     const int yRespaldo = cardLogo_.bottom + gap;
-    cardRespaldo_ = {m, yRespaldo, ancho - m, yRespaldo + Ui::px(172)};
+    cardRespaldo_ = {m, yRespaldo, ancho - m, yRespaldo + Ui::px(154)};
 
     const int xR = cardRespaldo_.left + pad;
     const int wR = (cardRespaldo_.right - cardRespaldo_.left) - 2 * pad;
-    Ui::mover(lblInfoBd_, xR, cardRespaldo_.top + Ui::px(46), Ui::px(260), Ui::px(20));
-    Ui::mover(edRutaBd_, xR + Ui::px(265), cardRespaldo_.top + Ui::px(43), wR - Ui::px(265), Ui::px(26));
-    Ui::mover(lblNotaRespaldo_, xR, cardRespaldo_.top + Ui::px(76), wR, Ui::px(36));
+    Ui::mover(lblInfoBd_, xR, cardRespaldo_.top + Ui::px(42), Ui::px(250), Ui::px(20));
+    Ui::mover(edRutaBd_, xR + Ui::px(254), cardRespaldo_.top + Ui::px(39), std::max(Ui::px(120), wR - Ui::px(254)), Ui::px(25));
+    Ui::mover(lblNotaRespaldo_, xR, cardRespaldo_.top + Ui::px(70), wR, Ui::px(34));
 
-    const int yBtnBd = cardRespaldo_.top + Ui::px(122);
-    Ui::mover(btnRespaldo_, xR, yBtnBd, Ui::px(210), Ui::px(34));
-    Ui::mover(btnRestaurarBd_, xR + Ui::px(220), yBtnBd, Ui::px(195), Ui::px(34));
-    Ui::mover(btnAbrirCarpeta_, xR + Ui::px(425), yBtnBd, Ui::px(195), Ui::px(34));
-    Ui::mover(btnReiniciarBd_, xR + wR - Ui::px(195), yBtnBd, Ui::px(195), Ui::px(34));
+    const int yBtnBd = cardRespaldo_.top + Ui::px(110);
+    const int gapBd = Ui::px(8);
+    const int wBtnBd = std::max(Ui::px(120), (wR - 3 * gapBd) / 4);
+    Ui::mover(btnRespaldo_, xR, yBtnBd, wBtnBd, Ui::px(32));
+    Ui::mover(btnRestaurarBd_, xR + wBtnBd + gapBd, yBtnBd, wBtnBd, Ui::px(32));
+    Ui::mover(btnAbrirCarpeta_, xR + 2 * (wBtnBd + gapBd), yBtnBd, wBtnBd, Ui::px(32));
+    Ui::mover(btnReiniciarBd_, xR + 3 * (wBtnBd + gapBd), yBtnBd, std::max(Ui::px(120), wR - 3 * (wBtnBd + gapBd)), Ui::px(32));
 
     InvalidateRect(hwnd_, nullptr, FALSE);
 }
@@ -286,10 +290,6 @@ void ConfiguracionTab::quitarLogoTaller() {
 
 void ConfiguracionTab::crearRespaldo() {
     Ui::ejecutarSeguro(hwnd_, [this] {
-        try {
-            srv_.db.execute("PRAGMA wal_checkpoint(FULL);");
-        } catch (...) {}
-
         const std::wstring dir = Ui::carpetaExportaciones();
         std::time_t ahora = std::time(nullptr);
         std::tm tmLocal = {};
@@ -298,9 +298,8 @@ void ConfiguracionTab::crearRespaldo() {
         std::wcsftime(sello, 64, L"%Y%m%d_%H%M%S", &tmLocal);
 
         const std::wstring destino = dir + L"\\Respaldo_Acasia_" + sello + L".db";
-        if (!CopyFileW(rutaBd_.c_str(), destino.c_str(), FALSE)) {
-            throw NegocioException("No se pudo copiar el archivo de base de datos al destino.");
-        }
+        // Respaldo atomico en caliente via SQLite Online Backup API (seguro con WAL)
+        srv_.db.backupTo(Texto::aUtf8(destino));
         Ui::info(hwnd_, "Copia de seguridad creada con éxito en:\n" + Texto::aUtf8(destino));
     });
 }
@@ -312,7 +311,7 @@ void ConfiguracionTab::restaurarRespaldo() {
     OPENFILENAMEW ofn = {};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = hwnd_;
-    ofn.lpstrFilter = L"Respaldos SQLite (*.db)\0*.db\0Todos los archivos (*.*)\0*.*\0";
+    ofn.lpstrFilter = L"Respaldos SQLite (*.db)\0*.db\0\0";
     ofn.lpstrFile = archivo;
     ofn.nMaxFile = MAX_PATH;
     ofn.lpstrInitialDir = dirInicial.c_str();
@@ -327,32 +326,52 @@ void ConfiguracionTab::restaurarRespaldo() {
         return;
     }
 
+    // 1) Validar el archivo seleccionado ANTES de cerrar o tocar la BD activa
+    std::string motivoError;
+    if (!DatabaseManager::validarArchivoRespaldo(Texto::aUtf8(origen), motivoError)) {
+        Ui::error(hwnd_, "El archivo seleccionado no es un respaldo válido de Acasia:\n" + motivoError);
+        return;
+    }
+
     if (!Ui::confirmar(hwnd_,
                        "¿Deseas restaurar la base de datos desde:\n" + Texto::aUtf8(origen) +
-                           "?\n\nSe reemplazará la base de datos actual por los datos del respaldo.")) {
+                           "?\n\nSe creará una copia temporal de seguridad y se reemplazarán los datos actuales.")) {
         return;
     }
 
     Ui::ejecutarSeguro(hwnd_, [this, &origen] {
-        srv_.db.close();
+        const std::wstring bak = rutaBd_ + L".pre_restore.bak";
         const std::wstring wal = rutaBd_ + L"-wal";
         const std::wstring shm = rutaBd_ + L"-shm";
+
+        // 2) Copia de seguridad en caliente de la BD actual antes de sobrescribir
+        srv_.db.backupTo(Texto::aUtf8(bak));
+        srv_.db.close();
         DeleteFileW(wal.c_str());
         DeleteFileW(shm.c_str());
 
         if (!CopyFileW(origen.c_str(), rutaBd_.c_str(), FALSE)) {
+            CopyFileW(bak.c_str(), rutaBd_.c_str(), FALSE);
             srv_.db.open(Texto::aUtf8(rutaBd_));
+            DeleteFileW(bak.c_str());
             throw NegocioException("No se pudo copiar el archivo de respaldo sobre la base de datos activa.");
         }
 
-        srv_.db.open(Texto::aUtf8(rutaBd_));
         try {
-            srv_.db.execute("UPDATE InventarioFilamentos SET precio_venta_gramo = costo_por_gramo "
-                            "WHERE ABS(precio_venta_gramo - costo_por_gramo) > 0.00001;");
-        } catch (...) {}
+            srv_.db.open(Texto::aUtf8(rutaBd_));
+        } catch (...) {
+            DeleteFileW(wal.c_str());
+            DeleteFileW(shm.c_str());
+            CopyFileW(bak.c_str(), rutaBd_.c_str(), FALSE);
+            srv_.db.open(Texto::aUtf8(rutaBd_));
+            DeleteFileW(bak.c_str());
+            throw;
+        }
+        DeleteFileW(bak.c_str());
 
         actualizar();
-        if (alGuardarCallback_) alGuardarCallback_();
+        if (alCambiarBdCallback_) alCambiarBdCallback_();
+        else if (alGuardarCallback_) alGuardarCallback_();
         Ui::info(hwnd_, "Copia de seguridad restaurada exitosamente.");
     });
 }
@@ -365,11 +384,17 @@ void ConfiguracionTab::abrirCarpetaExportaciones() {
 void ConfiguracionTab::reiniciarBaseDatos() {
     if (!Ui::confirmar(hwnd_,
                        "¿Estás seguro de que deseas vaciar TODA la base de datos?\n\n"
-                       "Se eliminarán todas las órdenes, movimientos de caja, bobinas y clientes "
+                       "Se eliminarán todas las órdenes, movimientos de caja, bobinas, mermas y clientes "
                        "(y sus contadores volverán a N° 1). Se conservarán únicamente los datos de tu taller.")) {
         return;
     }
     Ui::ejecutarSeguro(hwnd_, [this] {
+        std::vector<std::string> logosClientes;
+        {
+            Statement st = srv_.db.prepare("SELECT logo_ruta FROM Clientes WHERE TRIM(COALESCE(logo_ruta,'')) <> '';");
+            while (st.step()) logosClientes.push_back(st.columnText(0));
+        }
+
         Transaction tx(srv_.db);
         srv_.db.execute("DELETE FROM ConsumoFilamentoOrden;");
         srv_.db.execute("DELETE FROM MermasFilamento;");
@@ -378,13 +403,21 @@ void ConfiguracionTab::reiniciarBaseDatos() {
         srv_.db.execute("DELETE FROM Ordenes;");
         srv_.db.execute("DELETE FROM InventarioFilamentos;");
         srv_.db.execute("DELETE FROM Clientes;");
-        srv_.db.execute("DELETE FROM Maquinas WHERE id > 1;");
+        srv_.db.execute("DELETE FROM Maquinas;");
         srv_.db.execute("DELETE FROM sqlite_sequence;");
+        srv_.db.execute(
+            "INSERT INTO Maquinas (nombre, tarifa_hora_usd) VALUES ('Máquina principal', "
+            "COALESCE((SELECT CASE WHEN CAST(valor AS REAL) >= 0 THEN CAST(valor AS REAL) ELSE 0.35 END "
+            "FROM Configuracion WHERE clave = 'tarifa_hora_maquina_usd'), 0.35));");
         tx.commit();
+        for (const std::string& l : logosClientes) {
+            Ui::eliminarArchivoLogo(l);
+        }
         try {
             srv_.db.execute("VACUUM;");
         } catch (...) {}
-        if (alGuardarCallback_) alGuardarCallback_();
+        if (alCambiarBdCallback_) alCambiarBdCallback_();
+        else if (alGuardarCallback_) alGuardarCallback_();
         Ui::info(hwnd_, "La base de datos ha sido reiniciada desde cero (contadores en N° 1).");
     });
 }

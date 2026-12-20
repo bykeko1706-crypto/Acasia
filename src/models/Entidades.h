@@ -1,8 +1,9 @@
 // =============================================================================
-//  Pixel Studio - Entidades.h  (Modelos simplificados)
+//  Acasia - Entidades.h  (Modelos de datos)
 // =============================================================================
 #pragma once
 
+#include <cmath>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -61,8 +62,8 @@ struct Filamento {
     std::string color;
     double pesoInicialG = 1000.0;
     double pesoActualG = -1.0;     // -1 = igual al peso inicial
-    double costoPorGramo = 0.0;    // USD por gramo
-    double precioVentaGramo = -1.0; // Precio de venta en USD/g (-1 = +60% sobre el costo)
+    double costoPorGramo = 0.0;     // Costo real en USD por gramo
+    double precioVentaGramo = -1.0; // Reservado (-1 = igual al costo real; el margen se aplica en la orden)
     double umbralCriticoG = -1.0;  // -1 = usar configuracion
     std::string fechaCompra;
     std::string notas;
@@ -149,7 +150,7 @@ struct ResumenMaquina {
     double horasEnCola = 0.0;
     double generadoMesUsd = 0.0;    // cobrado en el mes en curso
 
-    double gananciaUsd() const { return generadoUsd - costoUsd; }
+    double gananciaUsd() const { return std::round((generadoUsd - costoUsd) * 100.0) / 100.0; }
     double usdPorHora() const { return horasUso > 0.0 ? generadoUsd / horasUso : 0.0; }
 };
 
@@ -192,8 +193,9 @@ struct Orden {
     double precioSugeridoUsd = 0.0;
     double precioFinalUsd = 0.0;
     bool inventarioDescontado = false;
-    std::string notas;
-    Id maquinaId = 0;               // 0 = sin maquina asignada
+    std::string notas;         // Nota visible para el cliente (factura / WhatsApp)
+    std::string notasInternas; // Nota interna de taller (nunca visible al cliente)
+    Id maquinaId = 0;          // 0 = sin maquina asignada
     std::string maquinaNombre;
 
     double precioEfectivoUsd() const { return precioFinalUsd > 0 ? precioFinalUsd : precioSugeridoUsd; }
@@ -210,6 +212,12 @@ struct Cotizacion {
     double gananciaEstimadaUsd = 0.0;
 };
 
+namespace MonedaPago {
+    constexpr const char* Local = "Local";
+    constexpr const char* USDT = "USDT";
+    constexpr const char* UsdFisico = "USD_Fisico";
+}
+
 // ---- Caja --------------------------------------------------------------------
 struct MovimientoCaja {
     Id id = 0;
@@ -222,6 +230,9 @@ struct MovimientoCaja {
     double montoLocal = 0.0;
     Id ordenId = 0;
     Id filamentoId = 0;
+    std::string monedaPago = MonedaPago::Local;  // "Local", "USDT", "USD_Fisico"
+    bool esCompraInventario = false;
+    double tasaBcvRef = 0.0;                     // Snapshot tasa oficial al comprar divisas
     std::string notas;
 };
 

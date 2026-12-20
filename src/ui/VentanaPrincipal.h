@@ -39,13 +39,14 @@ private:
     void pintarBarraEstado(HDC dc, const RECT& rcCliente);
     int indiceSidebarEnPunto(int x, int y) const;
     void acercaDe();
-    void diagnostico();
+    void reiniciarEstadoPestanas();
 
     Servicios& srv_;
     std::wstring rutaBd_;
     HINSTANCE instancia_ = nullptr;
     HWND hwnd_ = nullptr;
     HICON iconoLogo_ = nullptr;
+    bool iconoLogoPropio_ = false;
     std::vector<std::unique_ptr<Pestana>> paginas_;
     std::vector<RECT> itemsSidebar_;
     RECT rectTasaSidebar_ = {};
@@ -54,6 +55,7 @@ private:
     bool hoverTasa_ = false;
     bool rastreandoMouse_ = false;
     std::string nombreTaller_ = "Acasia";
+    std::string simboloLocal_ = "Bs";
     std::string subtituloTasa_ = "1 USD = 1.00 Bs";
     std::string estadoTasaTxt_ = "Tasa activa: no disponible";
 };

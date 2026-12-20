@@ -1,5 +1,5 @@
 // =============================================================================
-//  Pixel Studio - PanelTab.h  (Tablero Ejecutivo, Filtro Mensual y Exportación CSV)
+//  Acasia - PanelTab.h  (Tablero Ejecutivo, Filtro Mensual y Exportación CSV)
 // =============================================================================
 #pragma once
 
@@ -17,6 +17,11 @@ public:
 
     const wchar_t* titulo() const override { return L"Panel y Caja"; }
     void actualizar() override;
+    void reiniciarEstado() override {
+        movimientoEditando_ = 0;
+        limpiarFormularioMovimiento();
+        actualizar();
+    }
 
 protected:
     void alCrear() override;
@@ -71,6 +76,7 @@ private:
     HWND lblBsCompra_ = nullptr;
     HWND edBsCompra_ = nullptr;
     HWND btnRegistrarMov_ = nullptr;
+    HWND btnCancelarMov_ = nullptr;
     HWND btnEliminarMov_ = nullptr;
 
     RECT tarjetas_[4] = {};
@@ -84,9 +90,6 @@ private:
     std::vector<MovimientoCaja> movimientos_;
     std::string simbolo_ = "Bs";
     double tasa_ = 1.0;
-    int ordenesPendientes_ = 0;
-    int bobinasCriticas_ = 0;
-    double valorInventarioUsd_ = 0.0;
     int anchoActual_ = 0;
     int altoActual_ = 0;
     int xControlesTop_ = 0;

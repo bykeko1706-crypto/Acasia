@@ -24,7 +24,6 @@ enum : int {
     ID_MENU_ACTUALIZAR = 201,
     ID_MENU_SALIR = 202,
     ID_MENU_ACERCA = 203,
-    ID_MENU_DIAGNOSTICO = 204,
     ID_MENU_CAMBIAR_TASA = 205
 };
 
@@ -103,6 +102,7 @@ void dibujarIconoNav(HDC dc, int indice, int cx, int cy, COLORREF color) {
 
 // ---- Dialogo modal rapido de tasa BCV ----------------------------------------
 struct EstadoDialogoTasa {
+    HWND padre = nullptr;
     Servicios* srv = nullptr;
     HWND edTasa = nullptr;
     double tasaInicial = 1.0;
@@ -163,7 +163,8 @@ LRESULT CALLBACK procDialogoTasa(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             HDC dc = BeginPaint(h, &ps);
             RECT rc;
             GetClientRect(h, &rc);
-            Ui::dibujarTarjeta(dc, rc, L"Actualizar Tasa de Cambio (BCV)", Ui::Color::Superficie,
+            const std::wstring wTit = Ui::w("Actualizar " + Ui::etiquetaTasaRef(st ? st->monedaLocal : "Bs"));
+            Ui::dibujarTarjeta(dc, rc, wTit.c_str(), Ui::Color::Superficie,
                                Ui::Color::BordeTarjeta, Ui::Color::Alerta);
             EndPaint(h, &ps);
             return 0;
@@ -186,7 +187,7 @@ LRESULT CALLBACK procDialogoTasa(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             const int id = LOWORD(wp);
             if (id == IDOK && st && st->srv) {
                 if (Ui::ejecutarSeguro(h, [&] {
-                        const double nuevaTasa = Ui::numeroNoNegativo(st->edTasa, "Tasa BCV", 0.0);
+                        const double nuevaTasa = Ui::numeroNoNegativo(st->edTasa, "Tasa de cambio", 0.0);
                         if (nuevaTasa <= 0.0) {
                             throw NegocioException("La tasa de cambio debe ser mayor que cero.");
                         }
@@ -194,20 +195,30 @@ LRESULT CALLBACK procDialogoTasa(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                         st->guardada = true;
                     })) {
                     st->cerrado = true;
+                    if (st->padre) EnableWindow(st->padre, TRUE);
                     DestroyWindow(h);
                 }
                 return 0;
             }
             if (id == IDCANCEL) {
-                if (st) st->cerrado = true;
+                if (st) {
+                    st->cerrado = true;
+                    if (st->padre) EnableWindow(st->padre, TRUE);
+                }
                 DestroyWindow(h);
                 return 0;
             }
             break;
         }
         case WM_CLOSE:
-            if (st) st->cerrado = true;
+            if (st) {
+                st->cerrado = true;
+                if (st->padre) EnableWindow(st->padre, TRUE);
+            }
             DestroyWindow(h);
+            return 0;
+        case WM_DESTROY:
+            if (st) st->cerrado = true;
             return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -238,13 +249,15 @@ bool mostrarDialogoTasaRapida(HWND padre, Servicios& srv) {
     const int y = rcPadre.top + ((rcPadre.bottom - rcPadre.top) - alto) / 2;
 
     EstadoDialogoTasa estado;
+    estado.padre = padre;
     estado.srv = &srv;
     estado.tasaInicial = cfg.tasaCambio;
     estado.monedaLocal = cfg.monedaLocal.empty() ? std::string("Bs") : cfg.monedaLocal;
 
+    const std::wstring wCaption = Ui::w("Actualizar " + Ui::etiquetaTasaRef(estado.monedaLocal) + " — Acasia");
     EnableWindow(padre, FALSE);
     HWND dlg = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT, kClaseDlg,
-                               L"Actualizar Tasa BCV — Acasia",
+                               wCaption.c_str(),
                                WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE, x, y, ancho, alto,
                                padre, nullptr, inst, &estado);
     if (dlg) {
@@ -254,7 +267,13 @@ bool mostrarDialogoTasaRapida(HWND padre, Servicios& srv) {
             SendMessageW(estado.edTasa, EM_SETSEL, 0, -1);
         }
         MSG msg;
-        while (!estado.cerrado && GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        while (!estado.cerrado) {
+            const BOOL gm = GetMessageW(&msg, nullptr, 0, 0);
+            if (gm == 0) {
+                PostQuitMessage(static_cast<int>(msg.wParam));
+                break;
+            }
+            if (gm < 0) break;
             if (!IsDialogMessageW(dlg, &msg)) {
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
@@ -266,30 +285,14 @@ bool mostrarDialogoTasaRapida(HWND padre, Servicios& srv) {
     return estado.guardada;
 }
 
-BOOL CALLBACK contarHijos(HWND, LPARAM contador) {
-    ++*reinterpret_cast<int*>(contador);
-    return TRUE;
-}
-
-std::wstring describirVentana(HWND h) {
-    wchar_t clase[64] = L"?";
-    GetClassNameW(h, clase, 64);
-    RECT r = {};
-    GetWindowRect(h, &r);
-    int hijos = 0;
-    EnumChildWindows(h, contarHijos, reinterpret_cast<LPARAM>(&hijos));
-    return std::wstring(clase) + L"   " + (IsWindowVisible(h) ? L"visible" : L"OCULTA") + L"   " +
-           std::to_wstring(r.right - r.left) + L" x " + std::to_wstring(r.bottom - r.top) + L"   hijos: " +
-           std::to_wstring(hijos);
-}
-
 }  // namespace
 
 VentanaPrincipal::~VentanaPrincipal() {
-    if (iconoLogo_) {
+    if (iconoLogo_ && iconoLogoPropio_) {
         DestroyIcon(iconoLogo_);
-        iconoLogo_ = nullptr;
     }
+    iconoLogo_ = nullptr;
+    iconoLogoPropio_ = false;
 }
 
 bool VentanaPrincipal::crear(HINSTANCE instancia, int modoVentana, bool mostrarAlCrear) {
@@ -311,10 +314,19 @@ bool VentanaPrincipal::crear(HINSTANCE instancia, int modoVentana, bool mostrarA
     wc.lpszClassName = kClaseVentana;
     if (!RegisterClassExW(&wc)) return false;
 
+    RECT work = {0, 0, 1280, 760};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+    const int workW = std::max(800, static_cast<int>(work.right - work.left));
+    const int workH = std::max(600, static_cast<int>(work.bottom - work.top));
+    const int initW = std::min(Ui::px(1240), workW);
+    const int initH = std::min(Ui::px(760), workH);
+    const int initX = work.left + (workW - initW) / 2;
+    const int initY = work.top + (workH - initH) / 2;
+
     hwnd_ = CreateWindowExW(WS_EX_CONTROLPARENT, kClaseVentana,
                             L"Acasia v" ACASIA_VERSION_STR_W L" — Gestión Operativa y Contable 3D",
-                            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
-                            Ui::px(1260), Ui::px(780), nullptr, nullptr, instancia, this);
+                            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, initX, initY,
+                            initW, initH, nullptr, nullptr, instancia, this);
     if (!hwnd_) return false;
 
     Ui::aplicarTemaOscuroVentana(hwnd_);
@@ -386,6 +398,19 @@ LRESULT VentanaPrincipal::manejar(UINT mensaje, WPARAM wp, LPARAM lp) {
             return 0;
         }
 
+        case WM_SETCURSOR: {
+            if (LOWORD(lp) == HTCLIENT) {
+                POINT pt = {};
+                GetCursorPos(&pt);
+                ScreenToClient(hwnd_, &pt);
+                if (indiceSidebarEnPunto(pt.x, pt.y) >= 0 || PtInRect(&rectTasaSidebar_, pt)) {
+                    SetCursor(LoadCursorW(nullptr, IDC_HAND));
+                    return TRUE;
+                }
+            }
+            break;
+        }
+
         case WM_MOUSEMOVE: {
             if (!rastreandoMouse_) {
                 TRACKMOUSEEVENT tme = {};
@@ -400,11 +425,12 @@ LRESULT VentanaPrincipal::manejar(UINT mensaje, WPARAM wp, LPARAM lp) {
             const int nuevoHover = indiceSidebarEnPunto(x, y);
             const POINT pt = {x, y};
             const bool nuevoHoverTasa = PtInRect(&rectTasaSidebar_, pt) != FALSE;
-            if (nuevoHover >= 0 || nuevoHoverTasa) SetCursor(LoadCursorW(nullptr, IDC_HAND));
             if (nuevoHover != hoverSidebar_ || nuevoHoverTasa != hoverTasa_) {
                 hoverSidebar_ = nuevoHover;
                 hoverTasa_ = nuevoHoverTasa;
-                RECT rcSide = {0, 0, Ui::px(220), 2000};
+                RECT rcCliente = {};
+                GetClientRect(hwnd_, &rcCliente);
+                RECT rcSide = {0, 0, Ui::px(220), rcCliente.bottom};
                 InvalidateRect(hwnd_, &rcSide, FALSE);
             }
             return 0;
@@ -415,7 +441,9 @@ LRESULT VentanaPrincipal::manejar(UINT mensaje, WPARAM wp, LPARAM lp) {
             if (hoverSidebar_ != -1 || hoverTasa_) {
                 hoverSidebar_ = -1;
                 hoverTasa_ = false;
-                RECT rcSide = {0, 0, Ui::px(220), 2000};
+                RECT rcCliente = {};
+                GetClientRect(hwnd_, &rcCliente);
+                RECT rcSide = {0, 0, Ui::px(220), rcCliente.bottom};
                 InvalidateRect(hwnd_, &rcSide, FALSE);
             }
             return 0;
@@ -437,9 +465,13 @@ LRESULT VentanaPrincipal::manejar(UINT mensaje, WPARAM wp, LPARAM lp) {
         }
 
         case WM_GETMINMAXINFO: {
+            RECT work = {0, 0, 1280, 720};
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+            const int workW = std::max(800, static_cast<int>(work.right - work.left));
+            const int workH = std::max(600, static_cast<int>(work.bottom - work.top));
             MINMAXINFO* mm = reinterpret_cast<MINMAXINFO*>(lp);
-            mm->ptMinTrackSize.x = Ui::px(1160);
-            mm->ptMinTrackSize.y = Ui::px(700);
+            mm->ptMinTrackSize.x = std::min(Ui::px(1024), workW);
+            mm->ptMinTrackSize.y = std::min(Ui::px(640), workH);
             return 0;
         }
 
@@ -457,9 +489,6 @@ LRESULT VentanaPrincipal::manejar(UINT mensaje, WPARAM wp, LPARAM lp) {
                 case ID_MENU_ACERCA:
                     acercaDe();
                     return 0;
-                case ID_MENU_DIAGNOSTICO:
-                    diagnostico();
-                    return 0;
             }
             break;
 
@@ -474,12 +503,10 @@ void VentanaPrincipal::alCrear() {
     HMENU barra = CreateMenu();
     HMENU archivo = CreatePopupMenu();
     AppendMenuW(archivo, MF_STRING, ID_MENU_ACTUALIZAR, L"&Actualizar datos\tF5");
-    AppendMenuW(archivo, MF_STRING, ID_MENU_CAMBIAR_TASA, L"&Cambiar tasa BCV...\tCtrl+T");
+    AppendMenuW(archivo, MF_STRING, ID_MENU_CAMBIAR_TASA, L"&Cambiar tasa de cambio...\tCtrl+T");
     AppendMenuW(archivo, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(archivo, MF_STRING, ID_MENU_SALIR, L"&Salir");
     HMENU ayuda = CreatePopupMenu();
-    AppendMenuW(ayuda, MF_STRING, ID_MENU_DIAGNOSTICO, L"&Diagnóstico de ventanas");
-    AppendMenuW(ayuda, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(ayuda, MF_STRING, ID_MENU_ACERCA, L"&Acerca de Acasia");
     AppendMenuW(barra, MF_POPUP, reinterpret_cast<UINT_PTR>(archivo), L"&Archivo");
     AppendMenuW(barra, MF_POPUP, reinterpret_cast<UINT_PTR>(ayuda), L"A&yuda");
@@ -488,7 +515,11 @@ void VentanaPrincipal::alCrear() {
     const int tamLogo = Ui::px(42);
     iconoLogo_ = static_cast<HICON>(
         LoadImageW(instancia_, MAKEINTRESOURCEW(101), IMAGE_ICON, tamLogo, tamLogo, LR_DEFAULTCOLOR));
-    if (!iconoLogo_) iconoLogo_ = LoadIconW(instancia_, MAKEINTRESOURCEW(101));
+    iconoLogoPropio_ = (iconoLogo_ != nullptr);
+    if (!iconoLogo_) {
+        iconoLogo_ = LoadIconW(instancia_, MAKEINTRESOURCEW(101));
+        iconoLogoPropio_ = false;
+    }
 
     paginas_.push_back(std::make_unique<PanelTab>(srv_, [this] { actualizarEstado(); }));
     paginas_.push_back(std::make_unique<OrdenesTab>(srv_));
@@ -496,7 +527,10 @@ void VentanaPrincipal::alCrear() {
     paginas_.push_back(std::make_unique<InventarioTab>(srv_));
     paginas_.push_back(std::make_unique<MermasTab>(srv_));
     paginas_.push_back(std::make_unique<ClientesTab>(srv_, [this](Id ordenId) { irAOrden(ordenId); }));
-    paginas_.push_back(std::make_unique<ConfiguracionTab>(srv_, rutaBd_, [this] { actualizarEstado(); }));
+    paginas_.push_back(std::make_unique<ConfiguracionTab>(
+        srv_, rutaBd_,
+        [this] { actualizarEstado(); },
+        [this] { reiniciarEstadoPestanas(); }));
 
     itemsSidebar_.resize(paginas_.size());
     for (size_t i = 0; i < paginas_.size(); ++i) {
@@ -638,14 +672,14 @@ void VentanaPrincipal::pintarSidebar(HDC dc, const RECT& rcCliente) {
         SelectObject(dc, Ui::fuente(activo ? Ui::Fuente::Negrita : Ui::Fuente::Normal));
         SetTextColor(dc, activo ? Ui::Color::TextoPrincipal
                                 : (hover ? RGB(236, 234, 244) : Ui::Color::TextoSecundario));
-        RECT rTexto = {r.left + Ui::px(35), r.top, r.right - Ui::px(26), r.bottom};
+        RECT rTexto = {r.left + Ui::px(35), r.top, r.right - Ui::px(44), r.bottom};
         DrawTextW(dc, paginas_[i]->titulo(), -1, &rTexto, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
 
         SelectObject(dc, Ui::fuente(Ui::Fuente::Normal));
         SetTextColor(dc, activo ? Ui::Color::SidebarActivo : RGB(96, 102, 124));
-        const std::wstring wAtajo = L"^" + std::to_wstring(i + 1);
-        RECT rAtajo = {r.right - Ui::px(24), r.top, r.right - Ui::px(8), r.bottom};
-        DrawTextW(dc, wAtajo.c_str(), -1, &rAtajo, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_NOPREFIX);
+        const std::wstring wCtrl = L"Ctrl+" + std::to_wstring(i + 1);
+        RECT rAtajo = {r.right - Ui::px(42), r.top, r.right - Ui::px(7), r.bottom};
+        DrawTextW(dc, wCtrl.c_str(), -1, &rAtajo, DT_SINGLELINE | DT_RIGHT | DT_VCENTER | DT_NOPREFIX);
     }
 
     // Panel informativo inferior en el sidebar (Tasa actual - clicable para cambiar)
@@ -678,7 +712,8 @@ void VentanaPrincipal::pintarSidebar(HDC dc, const RECT& rcCliente) {
         SelectObject(dc, Ui::fuente(Ui::Fuente::Normal));
         SetTextColor(dc, hoverTasa_ ? Ui::Color::TextoPrincipal : Ui::Color::TextoSecundario);
         RECT rt1 = {rCajaTasa.left + Ui::px(22), rCajaTasa.top + Ui::px(8), rCajaTasa.right - Ui::px(8), rCajaTasa.top + Ui::px(26)};
-        DrawTextW(dc, L"Tasa BCV (clic para editar)", -1, &rt1, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
+        const std::wstring wEtqTasa = Ui::w(Ui::etiquetaTasaRef(simboloLocal_) + " (clic para editar)");
+        DrawTextW(dc, wEtqTasa.c_str(), -1, &rt1, DT_SINGLELINE | DT_LEFT | DT_VCENTER | DT_NOPREFIX);
 
         SelectObject(dc, Ui::fuente(Ui::Fuente::Negrita));
         SetTextColor(dc, Ui::Color::Alerta);
@@ -757,7 +792,9 @@ void VentanaPrincipal::mostrarPestana(int indice) {
     Ui::ejecutarSeguro(hwnd_, [this, indice] { paginas_[static_cast<size_t>(indice)]->actualizar(); });
     actualizarEstado();
 
-    RECT rcSide = {0, 0, Ui::px(220), 2000};
+    RECT rcCliente = {};
+    GetClientRect(hwnd_, &rcCliente);
+    RECT rcSide = {0, 0, Ui::px(220), rcCliente.bottom};
     InvalidateRect(hwnd_, &rcSide, FALSE);
 }
 
@@ -770,12 +807,21 @@ void VentanaPrincipal::irAOrden(Id ordenId) {
     }
 }
 
+void VentanaPrincipal::reiniciarEstadoPestanas() {
+    for (std::unique_ptr<Pestana>& p : paginas_) {
+        if (!p) continue;
+        Ui::ejecutarSeguro(hwnd_, [&] { p->reiniciarEstado(); });
+    }
+    actualizarEstado();
+}
+
 void VentanaPrincipal::actualizarEstado() {
     estadoTasaTxt_ = "Tasa de cambio: no disponible";
     try {
         const Configuracion cfg = srv_.config.cargar();
         nombreTaller_ = cfg.nombreTaller.empty() ? "Acasia" : cfg.nombreTaller;
-        subtituloTasa_ = "1 USD = " + Util::formato(cfg.tasaCambio, 2) + " " + cfg.monedaLocal;
+        simboloLocal_ = cfg.monedaLocal.empty() ? "Bs" : cfg.monedaLocal;
+        subtituloTasa_ = "1 USD = " + Util::formato(cfg.tasaCambio, 2) + " " + simboloLocal_;
         estadoTasaTxt_ = "Tasa activa: " + subtituloTasa_;
         const std::wstring tituloVentana =
             (nombreTaller_ == "Acasia")
@@ -806,22 +852,14 @@ void VentanaPrincipal::cambiarTasaRapida() {
     }
 }
 
-void VentanaPrincipal::diagnostico() {
-    std::wstring texto = L"Ventanas hijas:\n\n";
-    for (HWND h = GetWindow(hwnd_, GW_CHILD); h != nullptr; h = GetWindow(h, GW_HWNDNEXT)) {
-        texto += describirVentana(h) + L"\n";
-    }
-    MessageBoxW(hwnd_, texto.c_str(), L"Diagnóstico — Acasia", MB_OK | MB_ICONINFORMATION);
-}
-
 void VentanaPrincipal::acercaDe() {
     MessageBoxW(hwnd_,
                 L"Acasia v" ACASIA_VERSION_STR_W L" — Gestión Operativa y Contable 3D\n\n"
-                L"• Tablero ejecutivo, caja multimoneda (Bs / USDT Binance / USD físico) y reposición\n"
-                L"• Cotizador inteligente con conversor natural de tiempos de laminador (3h 45m, 4:20)\n"
+                L"• Tablero ejecutivo, caja multimoneda (Local / USDT Binance / USD físico) y reposición\n"
+                L"• Cotizador inteligente con conversor natural de tiempos de laminador (3h 45m, 4:20, 1 día)\n"
                 L"• Parque de Máquinas con tarifa por hora, productividad ($/h) y carga de trabajo\n"
-                L"• Facturas HTML/PDF, resumen directo para WhatsApp e Informes Ejecutivos mensuales\n"
-                L"• Inventario inteligente con control de mermas, pérdidas en costos, CSV y respaldos .db\n"
-                L"• Atajos rápidos: F5 actualizar, Ctrl+T tasa BCV, Ctrl+1..7 cambiar módulo",
+                L"• Facturas HTML/PDF con tasa histórica, resumen para WhatsApp e Informes Ejecutivos\n"
+                L"• Inventario multi-bobina con control de mermas, pérdidas en costos, CSV y respaldos .db seguros\n"
+                L"• Atajos rápidos: F5 actualizar, Ctrl+T tasa, Ctrl+1..7 cambiar módulo",
                 L"Acerca de Acasia", MB_OK | MB_ICONINFORMATION);
 }

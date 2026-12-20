@@ -1,5 +1,5 @@
 // =============================================================================
-//  KRONOS - MaquinasTab.h  (Gestión de Máquinas, Tarifas y Métricas de Uso)
+//  Acasia - MaquinasTab.h  (Gestión de Máquinas, Tarifas y Métricas de Uso)
 // =============================================================================
 #pragma once
 
@@ -17,6 +17,12 @@ public:
 
     const wchar_t* titulo() const override { return L"Máquinas"; }
     void actualizar() override;
+    void reiniciarEstado() override {
+        actual_ = Maquina();
+        metricasActual_ = ResumenMaquina();
+        cargarEnFormulario();
+        actualizar();
+    }
 
 protected:
     void alCrear() override;

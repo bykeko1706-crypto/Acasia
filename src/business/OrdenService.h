@@ -1,5 +1,5 @@
 // =============================================================================
-//  Pixel Studio - OrdenService.h  (Cotizado y Entregado con cobro directo)
+//  Acasia - OrdenService.h  (Cotizado y Entregado con cobro directo)
 // =============================================================================
 #pragma once
 
@@ -34,8 +34,9 @@ public:
     // y acredita el monto en Caja automaticamente. Devuelve avisos de stock critico.
     std::vector<std::string> crearOrden(Orden& orden, std::vector<DetalleOrden>& detalles);
 
-    // Solo se pueden modificar ordenes en estado Cotizado.
-    void actualizarOrden(Orden& orden, std::vector<DetalleOrden>& detalles);
+    // Actualiza ordenes Cotizadas o Entregadas (si es Entregada ajusta inventario solo cuando
+    // cambia el filamento requerido y sincroniza su cobro en Caja). Devuelve avisos de stock critico.
+    std::vector<std::string> actualizarOrden(Orden& orden, std::vector<DetalleOrden>& detalles);
 
     // Pasa una orden de Cotizado a Entregado: descuenta filamento y registra ingreso en Caja.
     std::vector<std::string> entregarOrden(Id ordenId);
@@ -46,16 +47,18 @@ public:
     std::vector<std::string> verificarDisponibilidad(Id ordenId);
 
     std::optional<Orden> obtener(Id id);
+    std::optional<MovimientoCaja> obtenerCobroOrden(Id ordenId);
     std::vector<DetalleOrden> obtenerDetalles(Id ordenId);
     std::vector<ConsumoBobina> obtenerConsumos(Id ordenId);
-    std::vector<Orden> listar(const std::string& estado = "", Id clienteId = 0, const std::string& filtro = "");
+    std::vector<Orden> listar(const std::string& estado = "", Id clienteId = 0,
+                              const std::string& filtro = "", Id maquinaId = 0);
 
-    // Solo se pueden eliminar ordenes en estado Cotizado.
+    // Elimina la orden. Si estaba Entregada, devuelve su filamento al inventario y borra su cobro en Caja.
     void eliminar(Id ordenId);
 
 private:
-    void validarCabecera(Orden& orden, Id maquinaInactivaPermitida = 0);
-    void normalizarLinea(DetalleOrden& linea);
+    void validarCabecera(Orden& orden, Id maquinaInactivaPermitida = 0, Id clienteInactivoPermitido = 0);
+    void normalizarLinea(DetalleOrden& linea, bool verificarExistencia = true);
     void insertarDetalles(Id ordenId, std::vector<DetalleOrden>& detalles);
     std::vector<std::string> calcularFaltantes(const std::vector<DetalleOrden>& detalles);
     void descontarInventario(Id ordenId, const std::vector<DetalleOrden>& detalles,

@@ -6,10 +6,10 @@
 #include <shellapi.h>
 
 #include <algorithm>
-#include <ctime>
 #include <string>
 #include <vector>
 
+#include "ReporteExport.h"
 #include "UiUtil.h"
 #include "Util.h"
 
@@ -357,19 +357,17 @@ void MaquinasTab::cargarMetricas() {
     metricasActual_ = srv_.maquinas.resumen(actual_.id);
     InvalidateRect(hwnd_, &cardMetricas_, FALSE);
 
-    const std::vector<Orden> ordenes = srv_.ordenes.listar("", 0, "");
+    const std::vector<Orden> ordenes = srv_.ordenes.listar("", 0, "", actual_.id);
     for (const Orden& o : ordenes) {
-        if (o.maquinaId == actual_.id) {
-            Ui::listaAgregar(historialOrdenes_,
-                             {std::to_string(o.id),
-                              Ui::soloFecha(o.fechaCreacion),
-                              o.clienteNombre,
-                              o.descripcion,
-                              Ui::numeroCorto(o.horasImpresion, 1) + " h",
-                              o.estado,
-                              Ui::usd(o.precioEfectivoUsd())},
-                             static_cast<LPARAM>(o.id));
-        }
+        Ui::listaAgregar(historialOrdenes_,
+                         {std::to_string(o.id),
+                          Ui::soloFecha(o.fechaCreacion),
+                          o.clienteNombre,
+                          o.descripcion,
+                          Ui::numeroCorto(o.horasImpresion, 1) + " h",
+                          o.estado,
+                          Ui::usd(o.precioEfectivoUsd())},
+                         static_cast<LPARAM>(o.id));
     }
 }
 
@@ -383,13 +381,13 @@ void MaquinasTab::nueva() {
 }
 
 void MaquinasTab::guardar() {
-    Maquina m = actual_;
-    m.nombre = Ui::textoDe(edNombre_);
-    m.modelo = Ui::textoDe(edModelo_);
-    m.tarifaHoraUsd = Ui::numeroNoNegativo(edTarifa_, "Tarifa por hora ($)", 0.35);
-    m.notas = Ui::multilineaDe(edNotas_);
+    Ui::ejecutarSeguro(hwnd_, [this] {
+        Maquina m = actual_;
+        m.nombre = Ui::textoDe(edNombre_);
+        m.modelo = Ui::textoDe(edModelo_);
+        m.tarifaHoraUsd = Ui::numeroNoNegativo(edTarifa_, "Tarifa por hora ($)", 0.35);
+        m.notas = Ui::multilineaDe(edNotas_);
 
-    Ui::ejecutarSeguro(hwnd_, [this, &m] {
         if (m.id == 0) srv_.maquinas.crear(m);
         else srv_.maquinas.actualizar(m);
 
@@ -438,103 +436,15 @@ void MaquinasTab::eliminar() {
 void MaquinasTab::exportarCsv() {
     Ui::ejecutarSeguro(hwnd_, [this] {
         const std::wstring ruta = Ui::carpetaExportaciones() + L"\\Reporte_Maquinas.csv";
-
-        FILE* f = _wfopen(ruta.c_str(), L"wb");
-        if (!f) throw NegocioException("No se pudo crear el archivo CSV en la carpeta exports.");
-
-        // UTF-8 BOM para que Microsoft Excel reconozca acentos automaticamente
-        const unsigned char bom[3] = {0xEF, 0xBB, 0xBF};
-        std::fwrite(bom, 1, 3, f);
-
         const Configuracion cfg = srv_.config.cargar();
-        std::time_t t = std::time(nullptr);
-        std::tm tmLocal = {};
-        localtime_s(&tmLocal, &t);
-        char bufFecha[64] = "";
-        std::strftime(bufFecha, sizeof(bufFecha), "%Y-%m-%d %H:%M", &tmLocal);
-
-        std::string contenido = "sep=;\r\n";
-        contenido += "REPORTE GENERAL DE MÁQUINAS Y RENDIMIENTO OPERATIVO - " + Util::celdaCsv(cfg.nombreTaller) + "\r\n";
-        contenido += "Generado el:;" + Util::celdaCsv(bufFecha) + "\r\n\r\n";
-
-        contenido += "ID;Máquina;Modelo;Tarifa USD/h;Horas Uso Entregadas;Órdenes Entregadas;Total Generado USD;Generado Mes Actual USD;Ganancia Neta USD;Rendimiento USD/h;Órdenes en Cola;Horas en Cola;Estado;Notas / Mantenimiento\r\n";
-
-        double totalHoras = 0.0;
-        int totalEntregadas = 0;
-        double totalGenerado = 0.0;
-        double totalMes = 0.0;
-        double totalGanancia = 0.0;
-        int totalCola = 0;
-        double totalHorasCola = 0.0;
-
         const std::vector<ResumenMaquina> todos = srv_.maquinas.resumenes(true);
-        for (const ResumenMaquina& r : todos) {
-            totalHoras += r.horasUso;
-            totalEntregadas += r.ordenesEntregadas;
-            totalGenerado += r.generadoUsd;
-            totalMes += r.generadoMesUsd;
-            totalGanancia += r.gananciaUsd();
-            totalCola += r.ordenesEnCola;
-            totalHorasCola += r.horasEnCola;
-
-            contenido += std::to_string(r.maquina.id) + ";" +
-                         Util::celdaCsv(r.maquina.nombre) + ";" +
-                         Util::celdaCsv(r.maquina.modelo.empty() ? "—" : r.maquina.modelo) + ";" +
-                         Util::formato(r.maquina.tarifaHoraUsd, 4) + ";" +
-                         Util::formato(r.horasUso, 2) + ";" +
-                         std::to_string(r.ordenesEntregadas) + ";" +
-                         Util::formato(r.generadoUsd, 2) + ";" +
-                         Util::formato(r.generadoMesUsd, 2) + ";" +
-                         Util::formato(r.gananciaUsd(), 2) + ";" +
-                         Util::formato(r.usdPorHora(), 2) + ";" +
-                         std::to_string(r.ordenesEnCola) + ";" +
-                         Util::formato(r.horasEnCola, 2) + ";" +
-                         Util::celdaCsv(r.maquina.activo ? "Activa" : "Inactiva") + ";" +
-                         Util::celdaCsv(r.maquina.notas) + "\r\n";
-        }
-
-        const double rendPromedio = totalHoras > 0 ? (totalGenerado / totalHoras) : 0.0;
-        contenido += "\r\n";
-        contenido += "TOTALES DEL TALLER;;;" +
-                     Util::formato(totalHoras, 2) + ";" +
-                     std::to_string(totalEntregadas) + ";" +
-                     Util::formato(totalGenerado, 2) + ";" +
-                     Util::formato(totalMes, 2) + ";" +
-                     Util::formato(totalGanancia, 2) + ";" +
-                     Util::formato(rendPromedio, 2) + ";" +
-                     std::to_string(totalCola) + ";" +
-                     Util::formato(totalHorasCola, 2) + ";;\r\n";
-
-        // Historial detallado de trabajos por máquina
-        contenido += "\r\n\r\n";
-        contenido += "HISTORIAL DETALLADO DE TRABAJOS POR MÁQUINA\r\n";
-        contenido += "ID Máquina;Nombre Máquina;N° Orden;Fecha;Cliente;Proyecto;Horas Fabricación;Estado;Total USD\r\n";
-
         const std::vector<Orden> ordenes = srv_.ordenes.listar("", 0, "");
-        for (const Orden& o : ordenes) {
-            std::string nombreMq = "(Sin asignar)";
-            for (const ResumenMaquina& r : todos) {
-                if (r.maquina.id == o.maquinaId) {
-                    nombreMq = r.maquina.nombre;
-                    break;
-                }
-            }
-            contenido += std::to_string(o.maquinaId) + ";" +
-                         Util::celdaCsv(nombreMq) + ";" +
-                         std::to_string(o.id) + ";" +
-                         Util::celdaCsv(Ui::soloFecha(o.fechaCreacion)) + ";" +
-                         Util::celdaCsv(o.clienteNombre) + ";" +
-                         Util::celdaCsv(o.descripcion) + ";" +
-                         Util::formato(o.horasImpresion, 2) + ";" +
-                         Util::celdaCsv(o.estado) + ";" +
-                         Util::formato(o.precioEfectivoUsd(), 2) + "\r\n";
+        const std::string contenido = ReporteExport::generarMaquinasCsv(todos, ordenes, cfg.nombreTaller);
+        ReporteExport::escribirArchivoUtf8(ruta, contenido, true);
+
+        HINSTANCE res = ShellExecuteW(hwnd_, L"open", ruta.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        if (reinterpret_cast<INT_PTR>(res) <= 32) {
+            ShellExecuteW(hwnd_, L"open", Ui::carpetaExportaciones().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         }
-
-        std::fwrite(contenido.data(), 1, contenido.size(), f);
-        std::fclose(f);
-
-        Ui::info(hwnd_, "Reporte de máquinas exportado correctamente en:\n" + Texto::aUtf8(ruta) +
-                            "\n\nSe abrirá el archivo en Excel.");
-        ShellExecuteW(hwnd_, L"open", ruta.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     });
 }

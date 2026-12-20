@@ -1,5 +1,5 @@
 // =============================================================================
-//  Pixel Studio - ClientesTab.cpp  (Directorio CRM e Historial de Clientes)
+//  Acasia - ClientesTab.cpp  (Directorio CRM e Historial de Clientes)
 // =============================================================================
 #include "ClientesTab.h"
 
@@ -130,12 +130,16 @@ void ClientesTab::alRedimensionar(int ancho, int alto) {
 
     const int yLogo = yNotas + Ui::px(56);
     Ui::mover(lblLogo_, xF, yLogo + Ui::px(4), anchoEtiqueta, Ui::px(20));
-    rectPreviewLogo_ = {xCampo, yLogo, xCampo + Ui::px(110), yLogo + Ui::px(50)};
+    const int wPreview = std::min(Ui::px(102), anchoCampo * 36 / 100);
+    rectPreviewLogo_ = {xCampo, yLogo, xCampo + wPreview, yLogo + Ui::px(50)};
     const int xInfoLogo = rectPreviewLogo_.right + Ui::px(10);
-    const int wInfoLogo = std::max(Ui::px(120), xCampo + anchoCampo - xInfoLogo);
+    const int wInfoLogo = std::max(Ui::px(100), xCampo + anchoCampo - xInfoLogo);
     Ui::mover(lblLogoArchivo_, xInfoLogo, yLogo + Ui::px(1), wInfoLogo, Ui::px(18));
-    Ui::mover(btnCargarLogo_, xInfoLogo, yLogo + Ui::px(22), Ui::px(122), Ui::px(28));
-    Ui::mover(btnQuitarLogo_, xInfoLogo + Ui::px(128), yLogo + Ui::px(22), Ui::px(76), Ui::px(28));
+    const int gapLogo = Ui::px(6);
+    const int wBtnCargar = std::max(Ui::px(68), (wInfoLogo - gapLogo) * 62 / 100);
+    const int wBtnQuitar = std::max(Ui::px(44), wInfoLogo - gapLogo - wBtnCargar);
+    Ui::mover(btnCargarLogo_, xInfoLogo, yLogo + Ui::px(22), wBtnCargar, Ui::px(28));
+    Ui::mover(btnQuitarLogo_, xInfoLogo + wBtnCargar + gapLogo, yLogo + Ui::px(22), wBtnQuitar, Ui::px(28));
 
     const int yBotones = cardFicha_.bottom - pad - Ui::px(32);
     const int anchoBoton = std::max(Ui::px(76), (wF - 3 * Ui::px(8)) / 4);
@@ -176,7 +180,6 @@ void ClientesTab::actualizar() {
         actual_ = Cliente();
         cargarEnFormulario();
     }
-    simbolo_ = srv_.config.cargar().monedaLocal;
     recargarLista();
     cargarResumen();
 }
@@ -353,16 +356,31 @@ void ClientesTab::guardar() {
     c.notas = Ui::multilineaDe(edNotas_);
 
     Ui::ejecutarSeguro(hwnd_, [this, &c] {
+        const std::string logoAnterior = c.logoRuta;
+        std::string nuevaLogoRuta;
+        bool copiadoNuevo = false;
+
         if (quitarLogoPendiente_) {
-            Ui::eliminarArchivoLogo(c.logoRuta);
             c.logoRuta.clear();
         } else if (!logoPendienteOrigen_.empty()) {
             const std::string pref = c.id > 0 ? ("cliente_" + std::to_string(c.id)) : "cliente";
-            c.logoRuta = Ui::copiarLogoAlProyecto(logoPendienteOrigen_, pref, c.logoRuta);
+            nuevaLogoRuta = Ui::copiarLogoAlProyecto(logoPendienteOrigen_, pref, "");
+            copiadoNuevo = true;
+            c.logoRuta = nuevaLogoRuta;
         }
 
-        if (c.id == 0) srv_.clientes.crear(c);
-        else srv_.clientes.actualizar(c);
+        try {
+            if (c.id == 0) srv_.clientes.crear(c);
+            else srv_.clientes.actualizar(c);
+        } catch (...) {
+            if (copiadoNuevo) Ui::eliminarArchivoLogo(nuevaLogoRuta);
+            throw;
+        }
+
+        // Solo borrar el logo anterior del disco una vez que la BD se guardo con exito
+        if ((quitarLogoPendiente_ || copiadoNuevo) && !logoAnterior.empty() && logoAnterior != c.logoRuta) {
+            Ui::eliminarArchivoLogo(logoAnterior);
+        }
 
         logoPendienteOrigen_.clear();
         quitarLogoPendiente_ = false;

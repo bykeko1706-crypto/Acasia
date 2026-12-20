@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
-  <assemblyIdentity type="win32" name="Acasia.App" version="1.2.1.0" processorArchitecture="*"/>
+  <assemblyIdentity type="win32" name="Acasia.App" version="1.3.0.0" processorArchitecture="*"/>
   <description>Acasia - Sistema de gestion para taller de impresion 3D</description>
   <!-- Controles visuales modernos (ListView, pestanas, botones) -->
   <dependency>
@@ -9,10 +9,11 @@
                         processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
     </dependentAssembly>
   </dependency>
-  <!-- Pantallas de alta resolucion: texto nitido en lugar de borroso -->
+  <!-- Pantallas de alta resolucion: Per-Monitor V2 con respaldo system-DPI -->
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
     <windowsSettings>
-      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
     </windowsSettings>
   </application>
   <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1">
